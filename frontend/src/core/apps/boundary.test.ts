@@ -41,7 +41,9 @@ function resolve(dir: string[], spec: string): string[] | null {
  * that lands in src/apps/<slug>/. `file` is a path under src, e.g. 'core/shell/Layout.tsx'. */
 function coreAppImports(file: string, source: string): string[] {
   const dir = ['src', ...file.split('/').slice(0, -1)];
-  const specs = [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
+  const specs = [
+    ...source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*(?:\/\*[\s\S]*?\*\/\s*)*)?)(['"`])([^'"`]+)\1/g),
+  ].map((m) => m[2]);
   const allowed = DISCOVERY[file] ?? [];
   for (const call of source.matchAll(/import\.meta\.glob\b[^(]*\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|`[^`]*`)/g)) {
     const patterns = [...call[1].matchAll(/['"`]!?([^'"`]+)['"`]/g)].map((m) => m[1]);
@@ -70,6 +72,7 @@ describe('core never imports an app', () => {
       'const t = () => import(`../../apps/crm/index.tsx`);',
       "import { y } from '/src/apps/crm/api';",
       "const r = () => import('../../../src/apps/crm/index.tsx');",
+      "const v = () => import(/* @vite-ignore */ '../../apps/crm/index.tsx');",
       // Split so Vite does not take the string for a real glob call.
       'const g = import.meta' + ".glob('../../apps/*/contributions.ts');",
       'const h = import.meta' + ".glob(['/src/apps/crm/index.tsx']);",

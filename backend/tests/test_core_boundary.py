@@ -27,7 +27,16 @@ def core_app_imports(root: Path) -> list[str]:
     found = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root).as_posix()
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        # The names a dynamic importer goes by in this file, aliases included.
+        loaders = {"import_module", "__import__"} | {
+            a.asname
+            for n in ast.walk(tree)
+            if isinstance(n, ast.ImportFrom) and n.module in ("importlib", "builtins")
+            for a in n.names
+            if a.asname and a.name in ("import_module", "__import__")
+        }
+        for node in ast.walk(tree):
             modules = []
             if isinstance(node, ast.Import):
                 modules = [a.name for a in node.names]
@@ -36,11 +45,9 @@ def core_app_imports(root: Path) -> list[str]:
                 base = pkg[: len(pkg) - node.level + 1] if node.level else []
                 module = ".".join([*base, *([node.module] if node.module else [])])
                 modules = [module] + [f"{module}.{a.name}" for a in node.names]
-            elif isinstance(node, ast.Call) and (
-                getattr(node.func, "attr", None) or getattr(node.func, "id", None)
-            ) in (
-                "import_module",
-                "__import__",
+            elif (
+                isinstance(node, ast.Call)
+                and (getattr(node.func, "attr", None) or getattr(node.func, "id", None)) in loaders
             ):
                 target = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "name"), None)
                 if isinstance(target, ast.Constant) and isinstance(target.value, str):
@@ -65,9 +72,10 @@ def table_mentions(root: Path, names: set[str]) -> list[str]:
     name = "|".join(map(re.escape, sorted(names)))
     q = r"[\"`\[]?"
     tables = rf"\b(?:FROM|JOIN|INTO|UPDATE|TABLE|REFERENCES|EXISTS)\s+(?:OR\s+\w+\s+)?(?:{q}\w+{q}\s*(?:(?:AS\s+)?\w+\s*)?,\s*)*"
-    index = rf"\bON\s+(?={q}(?:{name}){q}\s*\()"  # CREATE INDEX … ON t(…); a join's ON is not followed by "("
+    index = rf"\bON\s+(?=(?:{q}\w+{q}\.)?{q}(?:{name}){q}\s*\()"  # CREATE INDEX … ON t(…); a join's ON is not followed by "("
     trigger = r"\b(?:INSERT|DELETE|UPDATE)(?:\s+OF\s+[\w\s,\"]+?)?\s+ON\s+"  # CREATE TRIGGER … AFTER UPDATE OF c ON t
-    pattern = re.compile(rf"(?:{tables}|{index}|{trigger}){q}({name})\b", re.I)
+    schema = rf"(?:{q}\w+{q}\.)?"  # main.t, "temp".t
+    pattern = re.compile(rf"(?:{tables}|{index}|{trigger}){schema}{q}({name})\b", re.I)
     found = []
     for path in sorted(root.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -104,10 +112,11 @@ def test_import_guard_flags_a_made_up_violation(tmp_path):
             "d.py": "from backend import apps\n",
             "e.py": "import importlib\nimportlib.import_module('backend.apps.crm')\n",
             "f.py": "import importlib\nimportlib.import_module(name)\n",
+            "h.py": "from importlib import import_module as load\nload('backend.apps.crm.service')\n",
         },
     )
     flagged = sorted(p.split(":")[0] for p in core_app_imports(core))
-    assert flagged == ["a.py", "b.py", "d.py", "e.py", "f.py", "g.py", "sub/c.py", "sub/registry.py"]
+    assert flagged == ["a.py", "b.py", "d.py", "e.py", "f.py", "g.py", "h.py", "sub/c.py", "sub/registry.py"]
 
 
 def test_core_never_imports_an_app():
@@ -124,7 +133,8 @@ def test_table_guard_flags_a_made_up_violation(tmp_path):
             'c = "SELECT 1 FROM core_users WHERE crm_deals = ?"\n',
             "bad.py": 'def f(t):\n    return f"SELECT * FROM crm_deals WHERE id = {t}"\nq = "delete from CRM_DEALS"\n'
             'j = "SELECT 1 FROM core_users u, \\"crm_deals\\" d"\n'
-            'u ="UPDATE OR IGNORE crm_deals SET x = 1"\nc = "CREATE TABLE IF NOT EXISTS crm_deals (id)"\n',
+            'u = "UPDATE OR IGNORE crm_deals SET x = 1"\nc = "CREATE TABLE IF NOT EXISTS crm_deals (id)"\n'
+            's = "SELECT * FROM main.crm_deals"\n',
             "migrations/1_core_view.sql": "CREATE VIEW core_deal_count AS SELECT count(*) FROM crm_deals;\n",
             "migrations/2_core_index.sql": "CREATE INDEX core_deal_owner ON crm_deals(owner_id);\n",
             "migrations/3_core_trigger.sql": "CREATE TRIGGER core_t AFTER UPDATE OF stage ON crm_deals BEGIN SELECT 1; END;\n",
@@ -137,6 +147,7 @@ def test_table_guard_flags_a_made_up_violation(tmp_path):
         "bad.py:4: crm_deals",
         "bad.py:5: crm_deals",
         "bad.py:6: crm_deals",
+        "bad.py:7: crm_deals",
         "migrations/1_core_view.sql: crm_deals",
         "migrations/2_core_index.sql: crm_deals",
         "migrations/3_core_trigger.sql: crm_deals",
