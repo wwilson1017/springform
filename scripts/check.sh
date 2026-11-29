@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-scripts/check-fork-scope.sh   # a no-op upstream (no FORK.md)
+scripts/test-fork-scope.sh    # CI's Fork scope job runs this self-test first
+scripts/check-fork-scope.sh   # reads committed HEAD, as CI does: commit first. A no-op upstream (no FORK.md)
 uv run --locked ruff check .
 uv run --locked ruff format --check backend scripts run.py conftest.py
 uv run --locked pyright
