@@ -60,8 +60,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   // "Couldn't save" state in the instant before it does.
   if (redirectOn401(res.status)) return new Promise<never>(() => {});
   if (!res.ok) {
-    // statusText is empty over HTTP/2.
-    let detail = res.statusText || `Request failed (${res.status})`;
+    let detail = res.statusText;
     try {
       const body = await res.json();
       if (typeof body.detail === 'string' && body.detail) detail = body.detail;

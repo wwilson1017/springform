@@ -52,7 +52,7 @@ describe('client', () => {
     expect(err.detail).toBe('value_cents: Input should be a valid integer; Field required');
     stub(422, { detail: [{ nonsense: true }] });
     const bare = await fetchJson<never>('/api/x').catch((e: ApiError) => e);
-    expect(bare.detail).toBe('Request failed (422)');
+    expect(bare.detail).toBe('');
     stub(204);
     expect(await del('/api/core/files/1')).toBeUndefined();
   });
