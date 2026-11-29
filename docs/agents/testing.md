@@ -292,11 +292,11 @@ CI job (beside Frontend in `.github/workflows/ci.yml`):
 
 ## 6. CI (`.github/workflows/ci.yml`)
 
-Structure copied from CakeCRM: SHA-pinned actions, ruff check and ruff format, pyright, an import check, pytest, frontend build / lint / Prettier / test + the types diff, the browser smoke (§4), gitleaks, the image test. Required checks for branch protection: **Backend**, **Frontend**, **Secret scan**, and **Fork scope** (which always runs and passes upstream, where there is no `FORK.md`; `forks.md`).
+Structure copied from CakeCRM: SHA-pinned actions, ruff check and ruff format, pyright, an import check, pytest, frontend build / lint / Prettier / test + the types diff, the browser smoke (§4), gitleaks, the image test. Required checks for branch protection (upstream and forks) are listed once, in `docs/AUTO_ISSUES.md` ("Repo prerequisites"). **Fork scope** always runs and passes upstream, where there is no `FORK.md` (`forks.md`).
 
 The Backend job ends by writing the Whisk prompt size and chat tool surface to its job summary (`test_prompt_budget.py` with `PROMPT_REPORT`, §2 Whisk).
 
-`scripts/check.sh` runs the Backend and Frontend jobs' checks locally; run it before a PR.
+`scripts/check.sh` runs the Fork scope, Backend and Frontend jobs' checks locally; run it before a PR. `scripts/update-from-upstream.sh` runs it too, so a fork's update and CI check the same list.
 
 ## Tests that pin this
 
