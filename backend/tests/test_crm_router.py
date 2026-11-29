@@ -5,6 +5,7 @@ import pytest
 
 from backend.apps.crm import provenance
 from backend.core import db as core_db
+from backend.core.pagination import MAX_LIMIT
 
 
 @pytest.fixture
@@ -90,6 +91,14 @@ def test_missing_records_are_404(member):
     assert member.get("/api/crm/people/9999/deals").status_code == 404
     assert member.get("/api/crm/organizations/9999/rollup").status_code == 404
     assert member.patch("/api/crm/activity/9999", json={"note": "x"}).status_code == 404
+
+
+def test_activity_limit_is_bounded_by_the_paging_clamp(member):
+    for i in range(MAX_LIMIT + 1):
+        ok(member.post("/api/crm/activity", json={"activity": "call", "note": f"n{i}"}))
+    assert member.get("/api/crm/activity", params={"limit": MAX_LIMIT + 1}).status_code == 422
+    assert member.get("/api/crm/activity", params={"limit": 500}).status_code == 422
+    assert len(ok(member.get("/api/crm/activity", params={"limit": MAX_LIMIT}))) == MAX_LIMIT
 
 
 def test_activity_routes(member):
