@@ -19,7 +19,7 @@ uv run uvicorn backend.main:app --reload       # http://localhost:8000, data in 
 cd frontend && npm ci && npm run dev           # hot-reload frontend
 ```
 
-Before a PR, run `scripts/check.sh` (the Backend and Frontend CI checks: ruff, pyright, pytest,
+Before a PR, run `scripts/check.sh` (the Fork scope, Backend and Frontend CI checks: ruff, pyright, pytest,
 the types diff, the script self-tests, ESLint, Prettier, typecheck, vitest, build). The Image test boots
 `docker build -t springform .` and reads `/api/health`.
 
@@ -50,8 +50,10 @@ not `@` imports (imports load eagerly).
 | `forks.md` | Fork model, `FORK.md`, the scope check, updates from upstream, releases |
 | `source-map.md` | Where lifted code came from (with `docs/PROVENANCE.md`) |
 
-New implementation notes and design reasoning go in the matching topic doc. Change this file
-only when a core rule changes.
+A topic doc holds what code cannot say: decisions, reasons, rules and a short map of which file
+owns what. How a mechanism behaves goes in the docstring at the top of its module, and lists that
+restate code (routes, tools, events, tables, line counts, test names) are not kept by hand; a test
+caps each doc's size. Change this file only when a core rule changes.
 
 ## Hard lines
 
@@ -110,7 +112,7 @@ only when a core rule changes.
   must not) and an assertion that it reached the real code.
 - CI (`.github/workflows/ci.yml`, one file for upstream and forks) runs **Backend**, **Frontend**
   (incl. the `types.gen.ts` diff), **Browser smoke** (`scripts/e2e.sh`), **Secret scan**, **Image
-  test** and **Fork scope** (a no-op without `FORK.md`). Required checks are Backend, Frontend, Secret scan and Fork scope.
+  test** and **Fork scope** (a no-op without `FORK.md`). The required ones, upstream and in a fork, are listed in `docs/AUTO_ISSUES.md`.
 - Gitleaks scans full history. For a verified false positive add its exact fingerprint to
   `.gitleaksignore` with a reason; never a path-keyed allowlist.
 - Workflows trigger on `pull_request`, never `pull_request_target`; third-party actions are

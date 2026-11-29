@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
  * behind RequireAdmin); public ones (an invite or reset link) render beside /login. The module is
  * eager, so a heavy page is `lazy()` there and the module holds only route data. Nobody edits
  * Root.tsx to add a page. Paths are relative to the root, without a leading slash
- * (`people/:id`, `guide/*`), and the first segment must be one of the backend's reserved slugs.
+ * (`people/:id`, `guide/*`), and the first segment must be listed in `backend/core/reserved_slugs.json`.
  */
 export interface CoreRoute {
   path: string;

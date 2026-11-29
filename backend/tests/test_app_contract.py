@@ -3,16 +3,19 @@ falsified against fixtures/bad_app, which breaks each rule once."""
 
 import ast
 import importlib
+import importlib.util
 import json
 import re
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError, create_model
+from starlette.routing import BaseRoute
 
 from backend.core import db as core_db, entities, registry
 from backend.core.auth.deps import require_roles
@@ -71,6 +74,83 @@ def _cross_app_imports(app_dir: Path, slug: str) -> list[str]:
                 ):
                     found.append(f"{rel.as_posix()}: imports {name}; other apps are reachable only through <app>.api")
     return found
+
+
+REPO_ROOT = registry.CORE_DIR.parents[1]
+
+# Apps may import these modules plus every backend.core.<pkg>.api (docs/agents/apps-and-contracts.md).
+CORE_FOR_APPS = frozenset(
+    {
+        "backend.core.agent.spec",
+        "backend.core.auth.deps",
+        "backend.core.clock",
+        "backend.core.db",
+        "backend.core.entities",
+        "backend.core.errors",
+        "backend.core.localtime",
+        "backend.core.pagination",
+        "backend.core.reports.registry",
+        "backend.core.responses",
+        "backend.core.scheduler",
+        "backend.core.settings",
+    }
+)
+
+# Today's internals. The list only shrinks: new pairs fail the app contract and gone pairs
+# fail test_core_import_exceptions_are_current.
+CORE_IMPORT_EXCEPTIONS = frozenset(
+    {
+        ("crm/meta.py", "backend.core.registry"),
+        ("crm/smart_import.py", "backend.core.agent.llm"),
+        ("crm/touch_count.py", "backend.core.agent.llm"),
+        ("crm/touch_count.py", "backend.core.agent.providers"),
+        ("example/tests/test_example.py", "backend.core.agent.registry"),
+        ("todos/tools.py", "backend.core.agent.history"),
+    }
+)
+
+
+def _bound_module(module: str, name: str) -> str:
+    """The module `from <module> import <name>` reaches: a submodule, a module re-exported by
+    `module` (`from backend.core.contacts.api import service`), else `module` itself."""
+    try:
+        return importlib.import_module(f"{module}.{name}").__name__
+    except ImportError:
+        pass
+    try:
+        obj = getattr(importlib.import_module(module), name, None)
+    except ImportError:
+        return module
+    return obj.__name__ if isinstance(obj, ModuleType) else module
+
+
+def _core_imports(app_dir: Path) -> set[tuple[str, str]]:
+    found = set()
+    for path in app_dir.rglob("*.py"):
+        rel = path.relative_to(app_dir)
+        package = ".".join(("backend", "apps", app_dir.name, *rel.parent.parts))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                try:
+                    module = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+                except ImportError:  # Relative import beyond the top-level package.
+                    continue
+                if module != "backend" and module != "backend.core" and not module.startswith("backend.core."):
+                    continue
+                names = [_bound_module(module, alias.name) for alias in node.names]
+            else:
+                continue
+            for name in names:
+                if name == "backend.core" or name.startswith("backend.core."):
+                    found.add((f"{app_dir.name}/{rel.as_posix()}", name))
+    return found
+
+
+def _core_allowed(module: str) -> bool:
+    parts = module.split(".")
+    return module in CORE_FOR_APPS or (len(parts) == 4 and parts[:2] == ["backend", "core"] and parts[3] == "api")
 
 
 def contract_problems(app_dir: Path, tmp_path: Path) -> list[str]:
@@ -191,12 +271,27 @@ def contract_problems(app_dir: Path, tmp_path: Path) -> list[str]:
             if not hasattr(mods.get("api"), fn):
                 p.append(f"publishes {name!r} but api.py has no {fn}")
     p += _cross_app_imports(app_dir, slug)
+    for rel, module in sorted(_core_imports(app_dir) - CORE_IMPORT_EXCEPTIONS):
+        if not _core_allowed(module):
+            p.append(
+                f"{rel}: imports {module}; apps may import from core only CORE_FOR_APPS "
+                "and backend.core.<pkg>.api (test_app_contract.py)"
+            )
     return p
 
 
 @pytest.mark.parametrize("app_dir", INSTALLED, ids=[d.name for d in INSTALLED])
 def test_installed_app_meets_the_contract(app_dir, tmp_path):
     assert contract_problems(app_dir, tmp_path) == []
+
+
+def test_core_import_exceptions_are_current():
+    imports = {pair for app_dir in INSTALLED for pair in _core_imports(app_dir)}
+    # simplification: forks can drop an app or an internal import but cannot edit this list.
+    if not (REPO_ROOT / "FORK.md").exists():
+        assert imports, "found no core imports in installed apps"
+        gone = CORE_IMPORT_EXCEPTIONS - imports
+        assert not gone, f"delete these gone core import exceptions: {sorted(gone)}"
 
 
 def test_bad_app_breaks_every_rule(tmp_path):
@@ -233,6 +328,7 @@ def test_bad_app_breaks_every_rule(tmp_path):
         r"setting 'color' must be named bad_app\.<key>",
         r"publishes 'get_thing' but api\.py has no get_thing_in",
         r"service\.py: imports backend\.apps\.example\.service",
+        r"service\.py: imports backend\.core\.agent\.history",
         r"fields\.py: field 'tier' on 'core\.person' must be keyed bad_app_<name>",
         r"fields\.py: field 'bad_app_size': entity type 'example\.widget' is not a core entity",
         r"fields\.py: field 'bad_app_size': type must be one of",
@@ -303,6 +399,41 @@ def test_cross_app_import_forms(tmp_path):
         path.write_text("", encoding="utf-8")
 
 
+def test_core_import_forms(tmp_path):
+    app_dir = tmp_path / "shop"
+    app_dir.mkdir()
+    runtime = app_dir / "service.py"
+
+    def disallowed(source: str) -> set[tuple[str, str]]:
+        runtime.write_text(source, encoding="utf-8")
+        return {(rel, module) for rel, module in _core_imports(app_dir) if not _core_allowed(module)}
+
+    assert not disallowed(
+        """from backend.core import db, clock
+from backend.core.errors import NotFound
+from backend.core.timeline import api
+import backend.core.contacts.api
+from backend.core.agent.spec import ToolSpec
+from backend.core.fields.api import FieldSpec
+from .. import x
+"""
+    )
+    for source, module in [
+        ("from backend.core.agent import history", "backend.core.agent.history"),
+        ("import backend.core.agent.llm", "backend.core.agent.llm"),
+        ("from backend.core import registry", "backend.core.registry"),
+        ("from backend.core.agent.history import READERS", "backend.core.agent.history"),
+        ("from backend.core import db, registry", "backend.core.registry"),
+        ("from backend import core", "backend.core"),
+        ("import backend.core.timeline.service", "backend.core.timeline.service"),
+        ("import backend.core.contacts.api.internal", "backend.core.contacts.api.internal"),
+        ("from backend.core.contacts.api.internal import fn", "backend.core.contacts.api.internal"),
+        ("from ...core.agent import history", "backend.core.agent.history"),
+        ("from backend.core.contacts.api import service", "backend.core.contacts.service"),
+    ]:
+        assert disallowed(source) == {("shop/service.py", module)}, source
+
+
 def _manifest(**overrides) -> dict:
     return {
         "slug": "widgets",
@@ -320,6 +451,9 @@ def _manifest(**overrides) -> dict:
     [
         ({"slug": "Widgets", "path": "/Widgets"}, "pattern"),
         ({"slug": "auth", "path": "/auth"}, "reserved"),
+        ({"slug": "docs", "path": "/docs"}, "reserved"),
+        ({"slug": "redoc", "path": "/redoc"}, "reserved"),
+        ({"slug": "token", "path": "/token"}, "reserved"),
         ({"slug": "people", "path": "/people"}, "reserved"),
         ({"slug": "core_tools", "path": "/core_tools"}, "core_"),
         ({"path": "/other"}, "path must be '/widgets'"),
@@ -346,6 +480,34 @@ def test_core_migrations_reference_only_core(tmp_path):
     for o in _schema(tmp_path / "core", []):
         assert o["name"].startswith("core_") or o["name"] == "_migrations_applied" or _SQLITE_INTERNAL.match(o["name"])
         assert all(t.startswith("core_") for t in o["fks"]), o["name"]
+
+
+def unreserved_routes(routes: list[BaseRoute]) -> set[str]:
+    conflicts = set()
+    for route in iter_route_contexts(routes):
+        path = route.path
+        # The MCP router's /link alias matches only a 43-character token, leaving app pages reachable.
+        if path is None or path == "/link/{token:linktoken}":
+            continue
+        segment = path.lstrip("/").partition("/")[0]
+        if segment != "api" and re.fullmatch(registry.SLUG_PATTERN, segment) and segment not in registry.RESERVED_SLUGS:
+            conflicts.add(path)
+    return conflicts
+
+
+def test_unreserved_routes_checks_hidden_routes_in_included_routers():
+    router = APIRouter()
+    router.add_api_route("/apiary", lambda: None, include_in_schema=False)
+    router.add_api_route("/docs", lambda: None)
+    app = FastAPI(openapi_url=None)
+    app.include_router(router)
+    assert unreserved_routes(app.routes) == {"/apiary"}
+
+
+def test_core_routes_reserve_their_first_segment(app):
+    paths = {route.path for route in iter_route_contexts(app.routes)}
+    assert {"/docs", "/redoc", "/openapi.json", "/up", "/register"} <= paths
+    assert unreserved_routes(app.routes) == set()
 
 
 # The only /api routes that answer without a session; every other one, core and app, must 401.
@@ -501,3 +663,69 @@ def test_model_name_check_catches_what_openapi_renames():
     names = set(api.openapi()["components"]["schemas"])
     assert {"backend__apps__alpha__models__Badge", "backend__apps__beta__models__Badge"} <= names
     assert "Badge" not in names
+
+
+def renamed_schemas(schema: dict) -> list[str]:
+    """Schema names are global across core, apps and forks. When two differing models share a class
+    name, FastAPI renames them `backend__<module>__<Class>`, or `<Class>-Input`/`-Output` when one is
+    only read and the other only returned (as it does for one model that reads and returns different
+    shapes). Either way the generated type under the plain name disappears, so both fail."""
+    renamed: dict[str, list[str]] = {}
+    for name in schema.get("components", {}).get("schemas", {}):
+        if name.startswith("backend__"):
+            renamed.setdefault(name.rpartition("__")[2], []).append(name)
+        elif m := re.fullmatch(r"(.+)-(Input|Output)", name):
+            renamed.setdefault(m[1], []).append(name)
+
+    def modules(cls: str, names: list[str]) -> list[str]:
+        # simplification: Input/Output modules come from BaseModel subclasses, so a dataclass is
+        # missed; upgrade path: record the classes behind each ref in FastAPI's schema generator.
+        found = {n.removeprefix("backend__").rpartition("__")[0].replace("__", ".") for n in names if "__" in n}
+        found = {f"backend.{m}" for m in found}
+        todo: list[type] = [BaseModel]
+        while todo:
+            for sub in todo.pop().__subclasses__():
+                todo.append(sub)
+                if sub.__name__ == cls and sub.__module__.startswith("backend."):
+                    found.add(sub.__module__)
+        return sorted(found)
+
+    return [
+        f"model {cls!r} became {' and '.join(sorted(names))}: two models share the name, or one reads and"
+        f" returns different shapes (defined in {' and '.join(modules(cls, names)) or 'unknown modules'});"
+        " schema names are global, so rename one"
+        for cls, names in sorted(renamed.items())
+    ]
+
+
+def test_no_two_api_models_share_a_name(app):
+    schema = app.openapi()
+    assert len(schema["components"]["schemas"]) > 100, "the check missed the live app's models"
+    assert renamed_schemas(schema) == []
+
+
+def test_renamed_schema_check_names_both_models():
+    def model(module: str, name: str, field: str) -> type[BaseModel]:
+        fields: dict[str, Any] = {field: (int, ...)}
+        return create_model(name, __module__=module, **fields)
+
+    def read(body):
+        pass
+
+    read.__annotations__ = {"body": model("backend.apps.widgets.models", "ThingIn", "b"), "return": None}
+    router = APIRouter()
+    router.post("/in")(read)
+    router.get("/out", response_model=model("backend.core.thing.router", "ThingIn", "a"))(lambda: None)
+    router.get("/a", response_model=model("backend.core.thing.router", "ThingOut", "a"))(lambda: None)
+    router.get("/b", response_model=model("backend.apps.widgets.models", "ThingOut", "b"))(lambda: None)
+    router.get("/c", response_model=model("backend.apps.widgets.models", "WidgetOut", "c"))(lambda: None)
+    router.get("/d", response_model=create_model("Fancy", __config__={"title": "Custom"}, c=(int, ...)))(lambda: None)
+    api = FastAPI()
+    api.include_router(router)
+    both, hint = "backend.apps.widgets.models and backend.core.thing.router", "schema names are global, so rename one"
+    why = "two models share the name, or one reads and returns different shapes"
+    assert renamed_schemas(api.openapi()) == [
+        f"model 'ThingIn' became ThingIn-Input and ThingIn-Output: {why} (defined in {both}); {hint}",
+        "model 'ThingOut' became backend__apps__widgets__models__ThingOut and backend__core__thing__router__ThingOut:"
+        f" {why} (defined in {both}); {hint}",
+    ]
