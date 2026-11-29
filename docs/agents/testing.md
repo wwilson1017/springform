@@ -39,7 +39,7 @@ Runs against a seeded `PREVIEW_MODE=1` build with the FakeProvider and the Googl
 ### Platform and database
 
 - Contract guard passes for `example`/`crm`/`todos` and fails `bad_app`.
-- Core boundary (`test_core_boundary.py`): no module under `backend/core` imports `backend.apps` (relative imports resolved; only `registry.py` imports by name), and no string in core Python names an object an installed app's migrations create. Each guard flags a made-up tree first.
+- Core boundary (`test_core_boundary.py`): no module under `backend/core` imports `backend.apps` (relative imports resolved; only `registry.py` imports by name), and no SQL in core Python or core `.sql` names, where SQL takes a table, an object an installed app's migrations create. Each guard flags a made-up tree first.
 - Migrations apply in order (core before apps), checksums enforced, a failing fixture leaves no partial DDL.
 - Fresh apply.
 - Upgrade from the previous tag + a private fixture app applies cleanly, on both a fresh and an upgraded database, with a fixture whose historical migration references a deprecated core column.
