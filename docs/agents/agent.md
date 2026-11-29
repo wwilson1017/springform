@@ -23,7 +23,7 @@ Where each piece came from is in `source-map.md` ("Whisk") and `docs/PROVENANCE.
 The tables are `core_agent*` (and `core_agents`), defined in `backend/core/migrations/`; read the migrations for the columns. What the schema decided:
 
 - `core_agents` has no soul column: `personality` is the admin's extra instructions (`''` = none) and the soul is the agent's `soul.md` context file (§10). Whisk is the seeded row.
-- `core_agent_tool_runs` is both the pending store and the audit log. `status` is CHECKed over the eight values of §7; `source` is `chat`, `mcp` or `job`; `client` is the AI tool of an MCP call (`mcp.md` §1); `records` is the JSON list of records a done result names (§4, `reads`), `'[]'` for none; `deny_reason` (§6) and `undo_note` (§6, "Change lists and Undo") ride on the run.
+- `core_agent_tool_runs` is both the pending store and the audit log: one row per call, whatever its source, carries the approval, the result, and what the replay recheck tests (§4, `reads`).
 - `core_agent_context_files` are keyed by `agent_slug`, which matches `core_agents.slug` by value; filenames compare `COLLATE NOCASE`.
 - `core_agent_approval_rules` are voided, never deleted; one live rule per (user, agent, tool) (§6).
 - `core_agent_change_lists` hold one bulk run's field changes, read from `core_change_log` (§6).
@@ -155,7 +155,7 @@ A model call's tool calls count only when its stop reason is `tool_use`: a call 
 
 ### Provider errors and fallback
 
-`errors.classify` sorts a failed call into a class from the error event's `status`, `code` and text (providers build it with `providers.base.error_event`, which names the model in the text); the module's docstring and `errors.MESSAGES` say what the turn does for each class. A rate limit is retried once per turn and a context overflow repeats the same call once (no finished tool runs again); an overload or outage falls back, for this turn only, to the other enabled vendor's default model, else this vendor's light model, once; auth, billing, a missing model and a policy refusal fail at once with a plain message naming the model (for a bad key or a missing model, what an admin can do).
+`errors.classify` sorts a failed call into a class from the error event's `status`, `code` and text (providers build it with `providers.base.error_event`, which names the model in the text); the module's docstring and `errors.MESSAGES` say what the turn does for each class. A rate limit is retried once per turn, and a context overflow repeats the same call once when clearing older tool results freed something (no finished tool runs again; otherwise it ends with the too-long message); an overload or outage falls back, for this turn only, to the other enabled vendor's default model, else this vendor's light model, once; auth, billing, a missing model and a policy refusal fail at once with a plain message naming the model (for a bad key or a missing model, what an admin can do).
 
 **The write rule.** No fallback once a write or external-effect tool has run, or may have (`done`, `uncertain`, `executing`, `interrupted`), since the user's latest message: an approval continuation counts the approved run, an older card approved after that message counts, and so does any run still executing. A tool no longer offered counts as a write. The turn then fails with the overload message naming the model. Every failure message names the model.
 
@@ -308,7 +308,7 @@ The request and answer shapes are `router.confirm` and `models.ConfirmResponse`.
 
 The event types and their payloads are the `ChatEvent` union in `frontend/src/core/agent/types.ts`, which mirrors what `turns.py`, `dispatch.py` and `detached.py` emit. The rules of the stream:
 
-- Every event carries `seq`, its position in the turn (from 0), and the first carries `turn_id`, so a client can re-attach and skip what it has seen (§5, "Server-owned turns").
+- Every event carries `seq`, its position in the turn (from 0), and the first carries `turn_id`, so a client can re-attach and skip what it has seen (§5, "Server-owned turns"). A terminal event is always processed, whatever its `seq`: after a restart the `interrupted` event can carry a `seq` the client already has (`detached.py`).
 - The lookups of one step end in the order they finish, so a client matches `tool_end` to its call by `tool_use_id`.
 - An `end_of_turn` hook may add event types of its own; the client ignores types it does not know.
 - A turn ends with exactly one terminal event, `done` or `error`.
@@ -329,10 +329,10 @@ The event types and their payloads are the `ChatEvent` union in `frontend/src/co
 
 ## 11. Routes
 
-The routes and their shapes are the routers: `/api/agent` in `backend/core/agent/router.py` (check-ins in `backend/core/checkins/router.py`), context files and facts in `backend/core/memory/router.py`, skills in `backend/core/skills/router.py`, MCP links and servers in `mcp.md`; the typed answers are each package's `models.py`, and `/docs` (signed in) lists them all. The rules they keep:
+The routes and their shapes are the routers: `/api/agent` in `backend/core/agent/router.py` (check-ins in `backend/core/checkins/router.py`), context files and facts in `backend/core/memory/router.py`, skills in `backend/core/skills/router.py`, MCP links and servers in `mcp.md`; each route's `response_model` names its typed answer, and `/docs` (signed in) lists them all. The rules they keep:
 
 - Conversations, turns, change lists, check-ins, topic reminders and always-allow rules are the caller's own: another user's answers 404 exactly as a missing one does, so a route never confirms that someone else's exists. `POST /confirm` is the one 403 (§6 (a)).
-- A message posted while the conversation's turn runs steers it (202, §5 "Steering"); a continuation then is 409 `turn_running`, and so is `/chat/upload`, since attachments don't steer.
+- A message posted while the conversation's turn runs is handled as §5 "Steering" and "Check-ins" say (a chat turn takes it, an ending one makes it wait, a check-in refuses it); a continuation then is 409 `turn_running`, and so is `/chat/upload`, since attachments don't steer.
 - Protected context files (`soul.md`, `MEMORY.md`) refuse the REST editor: they change only through the confirmed chat tool (§3 rule 7).
 - Facts are install-shared, not per agent: any signed-in user may list and add one; only an admin ends one (§3 rule 5), sees provenance, or searches ended facts.
 - Skills have no delete route ("Skills", §12).

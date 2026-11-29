@@ -132,7 +132,8 @@ async def on_provider_error(state: TurnState, err: ProviderFailure) -> Retry | F
 
 async def before_tool(state: TurnState, call: dict) -> str | None:
     """Before every tool call is settled (not after the write-budget stop or a halt); for the
-    lookups of a step, for each in call order before any of them runs. `call` is `{id, name, args}`,
+    lookups of a step, for each in call order before any of them runs. A call skipped because the
+    user sent a message mid-step never reaches it. `call` is `{id, name, args}`,
     a copy. The first non-None string refuses the call with that text (an `error` run, `tool_end`
     status `error`). A hook may replace `call["args"]` (the run, the Approve card and the handler
     get the new args; the model's history keeps its own)."""
@@ -157,8 +158,8 @@ async def on_tool_result(state: TurnState, call: dict, run: dict) -> str:
 async def end_of_turn(state: TurnState) -> list[dict]:
     """Once, at every ending the runner reaches: `done` (the model stopped, the write budget or the
     round limit ended it, or a write waits) and `error` (then `state.error` is the error text); not
-    on Stop, shutdown or a crash. Returns the events to emit, in order, just before the terminal
-    event."""
+    on Stop, shutdown, a crash, or a continuation with no conversation content to send. Returns
+    the events to emit, in order, just before the terminal event."""
     events: list[dict] = []
     for fn in REGISTERED["end_of_turn"]:
         events.extend(await _call(fn, state) or [])
