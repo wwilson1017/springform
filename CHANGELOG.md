@@ -18,8 +18,24 @@ Conventions:
 
 ## [Unreleased]
 
+### Changed
+
+- A backend test now fails when two API models share a class name anywhere (core, built-in apps
+  or a fork's apps), naming both modules. Six such models were renamed, so the generated types
+  carry no `backend__…` names. Routes and fields are unchanged.
+- `scripts/update-from-upstream.sh` runs `scripts/check.sh` instead of its own shorter list, so a
+  fork's update also checks formatting and types as CI does; `scripts/check.sh` now runs the fork
+  scope check first.
+
 ### Fixed
 
+- The app scaffold now rejects every reserved slug, including `reports`. Core also reserves
+  `docs`, `redoc`, `register`, `authorize` and `token` as app slugs and MCP server prefixes:
+  core's own routes already answered those paths, so an app there lost its page on reload. A fork
+  with an app under one of these slugs no longer starts (`slug '<name>' is reserved`), and there is
+  no supported way to rename an installed app: check your app slugs before upgrading, and open an
+  issue upstream if one matches.
+- The CRM activity list refuses a page size above 200 with a clear error, instead of accepting up to 500 and quietly returning 200.
 - A form the server rejects for a wrong-shaped field now says which field and why
   (`value_cents: Input should be a valid integer`) instead of "Unprocessable Entity" or nothing.
 

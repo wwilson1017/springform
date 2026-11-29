@@ -156,7 +156,7 @@ class ArchiveIn(_CrmIn):
     reason: str = Field(min_length=1, max_length=MAX_REASON)
 
 
-class MergeIn(_CrmIn):
+class DealMergeIn(_CrmIn):
     source_id: int = Field(description="The deal folded into this one and archived")
 
 
@@ -525,7 +525,7 @@ class Meta(BaseModel):
     onboarding_dismissed: bool
 
 
-class ResetIn(_CrmIn):
+class CrmResetIn(_CrmIn):
     confirm: Literal["RESET"]
 
 

@@ -35,17 +35,11 @@ from backend.core.fields import service as fields_service
 from backend.core.reports import registry as reports
 from backend.core.timeline import service as timeline_service
 
-RESERVED_SLUGS = frozenset(
-    {
-        "core", "api", "auth", "mcp", "up", "assets", "agent", "me", "health", "settings", "people",
-        "organizations", "guide", "requests", "login", "setup", "invite", "changelog", "backups", "jobs",
-        "sheets", "notifications", "reminders", "whisk", "files", "timeline", "export", "reports",
-        "reset-password",
-    }
-)  # fmt: skip
-MODULES = ("router", "seed", "api", "entities", "hooks", "reports", "tools", "jobs", "settings", "fields")
-
 CORE_DIR = Path(__file__).resolve().parent
+# The scaffold and frontend contract test read the same file.
+RESERVED_SLUGS: frozenset[str] = frozenset(json.loads((CORE_DIR / "reserved_slugs.json").read_text(encoding="utf-8")))
+SLUG_PATTERN = r"^[a-z][a-z0-9_]{1,29}$"
+MODULES = ("router", "seed", "api", "entities", "hooks", "reports", "tools", "jobs", "settings", "fields")
 CORE_MODULES = ("router", "hooks", "jobs", "tools", "startup")
 
 
@@ -95,7 +89,7 @@ class Sheet(BaseModel):
 
 class AppManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    slug: str = Field(pattern=r"^[a-z][a-z0-9_]{1,29}$")  # permanent: baked into table names
+    slug: str = Field(pattern=SLUG_PATTERN)  # permanent: baked into table names
     name: str = Field(min_length=1)
     description: str = ""
     path: str

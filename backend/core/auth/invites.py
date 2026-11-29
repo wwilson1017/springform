@@ -215,7 +215,7 @@ class ForgotIn(BaseModel):
     email: str
 
 
-class ResetIn(BaseModel):
+class PasswordResetIn(BaseModel):
     token: str
     password: str
 
@@ -274,7 +274,7 @@ def forgot_password(body: ForgotIn, request: Request, background: BackgroundTask
 
 
 @router.post("/api/auth/reset")
-def reset_password(body: ResetIn, request: Request, response: Response) -> dict:
+def reset_password(body: PasswordResetIn, request: Request, response: Response) -> dict:
     return totp.complete(request, response, _set_password_by_token(body.token, "reset", body.password))
 
 

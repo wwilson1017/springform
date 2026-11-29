@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import APIRouter, FastAPI, Response
+from pydantic import BaseModel
 
 from backend.apps.todos import service as todos_service
 from backend.core import clock, db as core_db, settings
@@ -25,10 +27,38 @@ from backend.core.reports.registry import Report
 from backend.core.requests import github
 from backend.core.sheets import google, startup as sheets_startup
 from backend.tests.fixtures import gtd_stub, mcp_stub
+from backend.tests.test_routes_are_typed import in_scope
 
 SHAPES = Path(__file__).parent / "fixtures" / "response_shapes.json"
 OK = (200, 201, 202)
+UNPINNED = {  # "METHOD /path": why exercise() does not call this typed route yet
+    "GET /api/agent/intents": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
+    "DELETE /api/agent/intents/{intent_id}": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
+    "POST /api/agent/turns/{turn_id}/cancel": "not pinned yet: needs a turn still running",
+    "POST /api/core/backups/destination/test": "not pinned yet: needs a reachable S3 endpoint",
+    "GET /api/core/files": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
+    "POST /api/core/files": "not pinned yet: a multipart upload",
+    "GET /api/core/notifications": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
+    "POST /api/core/notifications/{notification_id}/read": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
+}
 SETTINGS_ROUTES = ("/api/core/settings", "/api/core/settings/{key}")  # bodies keyed by every setting, app keys included
+
+
+def pinnable(spec: dict) -> set[str]:
+    """In-scope routes with a success body that names a schema; a 204 has no body to pin."""
+    return {
+        route
+        for route, op in in_scope(spec).items()
+        if any(
+            code.startswith("2") and code != "204" and "$ref" in json.dumps(response.get("content", {}))
+            for code, response in op["responses"].items()
+        )
+    }
+
+
+def pinned_routes(labels) -> set[str]:
+    """ "GET /api/core/apps admin note" -> "GET /api/core/apps"."""
+    return {" ".join(label.split()[:2]) for label in labels}
 
 
 def core_only(label, body):
@@ -309,6 +339,20 @@ def exercise(app, login_as, monkeypatch) -> dict[str, httpx.Response]:
         hit(c, "DELETE", "/api/core/notifications/push/subscribe", json={"endpoint": endpoint})
         hit(c, "GET", "/api/core/changelog")
 
+    # ── Reminders ──
+    for c in both:
+        target = {"entity_type": "core.person", "entity_id": people[c.user["role"]]}
+        made = hit(c, "POST", "/api/core/reminders", json={
+            "title": "Call Pat", "due_at": "2026-11-05T09:00:00Z", "repeat": {"freq": "weekly"}, **target,
+        })  # fmt: skip
+        hit(c, "GET", "/api/core/reminders")
+        hit(c, "GET", "/api/core/reminders/for", params=target)
+        hit(c, "PATCH", "/api/core/reminders/{reminder_id}", reminder_id=made["id"], json={"note": "About the order"})
+        hit(c, "POST", "/api/core/reminders/{reminder_id}/snooze", reminder_id=made["id"], json={
+            "until": "2026-11-06T09:00:00Z",
+        })  # fmt: skip
+        hit(c, "POST", "/api/core/reminders/{reminder_id}/done", reminder_id=made["id"])
+
     # ── Whisk ──
     for c in both:
         hit(c, "GET", "/api/agent/status")
@@ -419,3 +463,41 @@ def test_typed_routes_answer_with_their_recorded_keys(app, login_as, monkeypatch
                 assert set(r.json()[field]) - keys.CORE_KEYS.keys() == app_keys, (label, field)
     seen = {label: shape(core_only(label, r.json())) for label, r in responses.items()}
     assert seen == json.loads(SHAPES.read_text())
+
+
+def test_every_typed_route_has_a_pinned_shape(app):
+    typed = pinnable(app.openapi())
+    assert {"GET /api/health", "GET /api/core/reminders", "POST /api/agent/conversations"} <= typed
+    pinned = pinned_routes(json.loads(SHAPES.read_text()))  # what exercise() hit: the test above holds them equal
+    assert sorted(typed - pinned - UNPINNED.keys()) == [], "exercise() the typed route, or list it in UNPINNED"
+    assert sorted(UNPINNED.keys() & pinned) == [], "stale UNPINNED entries: the route is pinned now"
+    assert sorted(UNPINNED.keys() - typed) == [], "stale UNPINNED entries: the route is untyped now, or gone"
+
+
+def test_the_coverage_check_flags_an_unpinned_typed_route():
+    class Thing(BaseModel):
+        id: int
+
+    router = APIRouter(prefix="/api/core/demo")
+
+    @router.get("/pinned", response_model=Thing)
+    def pinned() -> dict:
+        return {"id": 1}
+
+    @router.get("/unpinned", response_model=list[Thing])
+    def unpinned() -> list[dict]:
+        return []
+
+    @router.get("/untyped")
+    def bare() -> dict:
+        return {}
+
+    @router.delete("/thing", status_code=204)
+    def delete_thing() -> Response:
+        return Response(status_code=204)
+
+    demo = FastAPI()
+    demo.include_router(router)
+    typed = pinnable(demo.openapi())
+    assert typed == {"GET /api/core/demo/pinned", "GET /api/core/demo/unpinned"}
+    assert typed - pinned_routes(["GET /api/core/demo/pinned admin note"]) == {"GET /api/core/demo/unpinned"}
