@@ -78,12 +78,16 @@ def test_job_is_registered_nightly(app):
     assert job.at == "02:00" and job.fn is jobs.nightly
 
 
-def test_skips_when_disabled_or_without_a_provider(llm, make_user):
+def test_skips_when_disabled_or_without_a_provider_and_fails_loudly_without_llm(llm, make_user, monkeypatch):
     cid = conversation(make_user().id, [("user", "Our wholesale price is 30 dollars a cake, every order.")])
     llm.reply = None
     assert jobs.nightly() == {"status": "skipped", "reason": "no_provider"}
     settings.set_setting(jobs.ENABLED_SETTING, False, None)
     assert jobs.nightly() == {"status": "skipped", "reason": "disabled"}
+    settings.set_setting(jobs.ENABLED_SETTING, True, None)
+    monkeypatch.setitem(sys.modules, LLM, None)  # a broken install: the engine is core, so this is an error
+    with pytest.raises(ImportError):
+        jobs.nightly()
     assert len(llm.calls) == 1 and facts.list_facts() == [] and pending() == {cid: 1}
     assert observer.conversation_tables_exist(core_db.sqlite3.connect(":memory:")) is False
 
