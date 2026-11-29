@@ -113,7 +113,11 @@ def _core_migration_problems(on_disk: list[str], pinned: tuple[str, ...], now: d
     install has already applied would run in a different order on that install than on a fresh one.
     """
     problems = [f"{n} was renamed or deleted; landed core migrations never change" for n in pinned if n not in on_disk]
-    problems += [f"{n} is not in _CORE_MIGRATIONS in test_db.py; append it" for n in on_disk if n not in pinned]
+    last = max((n[:14] for n in pinned), default="")
+    for n in on_disk:
+        if n not in pinned:
+            fix = "re-stamp it with `date -u +%Y%m%d%H%M%S`, then append it" if n[:14] <= last else "append it"
+            problems.append(f"{n} is not in _CORE_MIGRATIONS in test_db.py; {fix}")
     previous = _LEGACY_CORE_MIGRATIONS[-1][:14]
     for n in pinned[len(_LEGACY_CORE_MIGRATIONS) :]:
         try:
@@ -143,6 +147,8 @@ def test_core_migrations_match_the_pinned_list():
     assert "renamed or deleted" in _core_migration_problems(renamed, _LEGACY_CORE_MIGRATIONS, now)[0]
     assert "renamed or deleted" in _core_migration_problems(legacy[1:], _LEGACY_CORE_MIGRATIONS, now)[0]
     assert "append it" in _core_migration_problems(sorted(ok), _LEGACY_CORE_MIGRATIONS, now)[0]
+    assert "re-stamp" not in _core_migration_problems(sorted(ok), _LEGACY_CORE_MIGRATIONS, now)[0]
+    assert "re-stamp" in _core_migration_problems(sorted(early), _LEGACY_CORE_MIGRATIONS, now)[0]
 
     # The legacy list is closed: a new name goes after it, never into it.
     assert len(_LEGACY_CORE_MIGRATIONS) == 24 and _LEGACY_CORE_MIGRATIONS[-1] == "20261020001020_core_apps_folder.sql"
