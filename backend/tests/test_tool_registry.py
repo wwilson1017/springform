@@ -175,7 +175,8 @@ def test_every_live_tool_names_the_records_it_returns(app):
     }
     for module in walked:
         assert {t.name for t in module.get_tools()} <= names, module.__name__
-    on_disk = {f"{package_for(f.parent)}.tools" for d in (CORE_DIR, db.APPS_DIR) for f in d.rglob("tools.py")}
+    # contribution level, as discovery reads it: a nested tools.py is a helper module, not a contribution
+    on_disk = {f"{package_for(f.parent)}.tools" for d in (CORE_DIR, db.APPS_DIR) for f in d.glob("*/tools.py")}
     assert {m.__name__ for m in walked} == on_disk
     assert unclassified(specs) == set()
 
