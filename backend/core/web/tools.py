@@ -177,6 +177,7 @@ def get_tools() -> list[ToolSpec]:
             enabled=enabled,
             untrusted_source=True,
             mcp_exposed=False,
+            reads=lambda args, result: [],  # text from the internet, no record
         ),
         ToolSpec(
             name=FETCH,
@@ -195,5 +196,6 @@ def get_tools() -> list[ToolSpec]:
             enabled=enabled,
             untrusted_source=True,
             mcp_exposed=False,
+            reads=lambda args, result: [],  # text from the internet, no record
         ),
     ]

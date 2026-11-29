@@ -184,6 +184,7 @@ def get_tools() -> list[ToolSpec]:
             writes=False,
             handler=lambda user, args: search(args.get("query"), args.get("path")),
             enabled=human,
+            reads=lambda args, result: [],  # the install's source, no record
         ),
         ToolSpec(
             name=LIST,
@@ -195,6 +196,7 @@ def get_tools() -> list[ToolSpec]:
             writes=False,
             handler=lambda user, args: list_dir(args.get("path")),
             enabled=human,
+            reads=lambda args, result: [],  # the install's source, no record
         ),
         ToolSpec(
             name=READ,
@@ -214,5 +216,6 @@ def get_tools() -> list[ToolSpec]:
             writes=False,
             handler=lambda user, args: read(args.get("path"), args.get("start_line"), args.get("end_line")),
             enabled=human,
+            reads=lambda args, result: [],  # the install's source, no record
         ),
     ]
