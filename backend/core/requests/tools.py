@@ -102,6 +102,7 @@ def get_tools() -> list[ToolSpec]:
             enabled=human,
             untrusted_source=True,
             mcp_exposed=False,
+            reads=lambda args, result: [],  # GitHub issue titles, no record
         ),
         ToolSpec(
             name=FILE,
@@ -131,5 +132,6 @@ def get_tools() -> list[ToolSpec]:
             enabled=_filing,
             mcp_exposed=False,
             summary="File this request on GitHub.",
+            reads=lambda args, result: [],  # the new GitHub issue, no record
         ),
     ]
