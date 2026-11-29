@@ -5,14 +5,25 @@
  */
 import { describe, expect, it } from 'vitest';
 
-/** Files that may glob src/apps, keyed as paths under src. */
-const DISCOVERY = new Set(['core/apps/registry.ts', 'core/apps/contract.test.ts']);
+/** The discovery globs, exactly, by the file (a path under src) that may hold them. */
+const DISCOVERY: Record<string, string[]> = {
+  'core/apps/registry.ts': ['../../apps/*/contributions.ts', '../../apps/*/index.tsx'],
+  'core/apps/contract.test.ts': ['../../apps/*/contributions.ts', '../../apps/*/index.tsx', '../../apps/**/*.{ts,tsx}'],
+};
 
-const sources = import.meta.glob<string>(['../**/*.{ts,tsx}', '../../shared/**/*.{ts,tsx}', '!./boundary.test.ts'], {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-});
+// Literal patterns only: Vite rejects a glob built from a variable.
+const sources = import.meta.glob<string>(
+  [
+    '../**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+    '../../shared/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}',
+    '!./boundary.test.ts',
+  ],
+  {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  },
+);
 
 /** Resolve a relative path against `dir` (segments under src); null when it leaves src. */
 function resolve(dir: string[], spec: string): string[] | null {
@@ -30,15 +41,19 @@ function resolve(dir: string[], spec: string): string[] | null {
  * that lands in src/apps/<slug>/. `file` is a path under src, e.g. 'core/shell/Layout.tsx'. */
 function coreAppImports(file: string, source: string): string[] {
   const dir = file.split('/').slice(0, -1);
-  const specs = [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]/g)].map((m) => m[1]);
-  if (!DISCOVERY.has(file)) {
-    for (const call of source.matchAll(/import\.meta\.glob\b[^(]*\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|`[^`]*`)/g)) {
-      specs.push(...[...call[1].matchAll(/['"`]!?([^'"`]+)['"`]/g)].map((m) => m[1]));
-    }
+  const specs = [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
+  const allowed = DISCOVERY[file] ?? [];
+  for (const call of source.matchAll(/import\.meta\.glob\b[^(]*\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|`[^`]*`)/g)) {
+    const patterns = [...call[1].matchAll(/['"`]!?([^'"`]+)['"`]/g)].map((m) => m[1]);
+    specs.push(...patterns.filter((p) => !allowed.includes(p)));
   }
   return specs.filter((spec) => {
-    if (!spec.startsWith('.')) return false;
-    const parts = resolve(dir, spec);
+    // Vite resolves '/src/…' from the frontend root.
+    const parts = spec.startsWith('/src/')
+      ? resolve([], spec.slice(5))
+      : spec.startsWith('.')
+        ? resolve(dir, spec)
+        : null;
     return parts !== null && parts[0] === 'apps' && parts.length > 1;
   });
 }
@@ -53,8 +68,11 @@ describe('core never imports an app', () => {
       "export * from '../../apps/todos/types';",
       "import '../../apps/crm/style.css';",
       "const m = () => import('../../apps/crm/index');",
+      'const t = () => import(`../../apps/crm/index.tsx`);',
+      "import { y } from '/src/apps/crm/api';",
       // Split so Vite does not take the string for a real glob call.
       'const g = import.meta' + ".glob('../../apps/*/contributions.ts');",
+      'const h = import.meta' + ".glob(['/src/apps/crm/index.tsx']);",
     ];
     for (const line of bad) expect(coreAppImports('core/shell/Layout.tsx', line)).toHaveLength(1);
     const clean = [
@@ -64,7 +82,10 @@ describe('core never imports an app', () => {
       'const g = import.meta' + ".glob('../*/nav.tsx');",
     ].join('\n');
     expect(coreAppImports('core/shell/Layout.tsx', clean)).toEqual([]);
-    expect(coreAppImports('core/apps/registry.ts', bad[4])).toEqual([]);
+    // The registry may hold the discovery globs, and no other glob into an app.
+    expect(coreAppImports('core/apps/registry.ts', bad[6])).toEqual([]);
+    const oneApp = 'const c = import.meta' + ".glob('../../apps/crm/index.tsx', { eager: true });";
+    expect(coreAppImports('core/apps/registry.ts', oneApp)).toEqual(['../../apps/crm/index.tsx']);
   });
 
   it('holds for every file under src/core and src/shared', () => {

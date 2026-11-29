@@ -17,9 +17,13 @@ def _package(root: Path, path: Path) -> list[str]:
     return ["backend", root.name, *path.relative_to(root).parent.parts]
 
 
+def _is_app(module: str) -> bool:
+    return module == "backend.apps" or module.startswith("backend.apps.")
+
+
 def core_app_imports(root: Path) -> list[str]:
-    """Every static import of backend.apps under `root`, relative imports resolved, plus any
-    dynamic import outside the registry."""
+    """Every import of backend.apps under `root`, relative imports resolved. Outside the registry a
+    dynamic import must name a literal module that is not an app."""
     found = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root).as_posix()
@@ -38,22 +42,30 @@ def core_app_imports(root: Path) -> list[str]:
                 and (getattr(node.func, "attr", None) or getattr(node.func, "id", None))
                 in ("import_module", "__import__")
             ):
-                found.append(f"{rel}:{node.lineno}: dynamic import; only {DYNAMIC_LOADER} loads modules by name")
-            hits = [m for m in modules if m == "backend.apps" or m.startswith("backend.apps.")]
+                target = node.args[0] if node.args else None
+                if not (isinstance(target, ast.Constant) and isinstance(target.value, str)) or _is_app(target.value):
+                    found.append(f"{rel}:{node.lineno}: dynamic import; only {DYNAMIC_LOADER} loads app modules")
+            hits = [m for m in modules if _is_app(m)]
             if hits and isinstance(node, (ast.Import, ast.ImportFrom)):
                 found.append(f"{rel}:{node.lineno}: imports {hits[0]}; core never imports an app")
     return found
 
 
+# A string is SQL when it carries one of these; dictionary keys and labels that happen to equal a
+# table name are not.
+_SQL = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|PRAGMA|FROM|JOIN|INTO)\b", re.I)
+
+
 def table_mentions(root: Path, names: set[str]) -> list[str]:
-    """Every string literal under `root` (f-string parts and docstrings included) naming one of `names`."""
+    """Every SQL string literal under `root` (f-string parts included) naming one of `names`, matched
+    case-insensitively as SQLite resolves identifiers."""
     if not names:
         return []
-    pattern = re.compile(r"\b(" + "|".join(map(re.escape, sorted(names))) + r")\b")
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, sorted(names))) + r")\b", re.I)
     found = []
     for path in sorted(root.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and _SQL.search(node.value):
                 found += [
                     f"{path.relative_to(root).as_posix()}:{node.lineno}: {m}" for m in pattern.findall(node.value)
                 ]
@@ -71,17 +83,19 @@ def test_import_guard_flags_a_made_up_violation(tmp_path):
     core = _tree(
         tmp_path / "core",
         {
-            "ok.py": "from backend.core import db\nfrom . import clock\nfrom .agent import tools\nimport json\n",
+            "ok.py": "from backend.core import db\nfrom . import clock\nfrom .agent import tools\nimport json\n"
+            "import importlib\nimportlib.import_module('json')\n",
             "registry.py": "import importlib\nimportlib.import_module('backend.apps.crm.router')\n",
             "a.py": "from backend.apps.crm import api\n",
             "b.py": "import backend.apps.todos.service\n",
             "sub/c.py": "from ...apps.crm import api\n",
             "d.py": "from backend import apps\n",
             "e.py": "import importlib\nimportlib.import_module('backend.apps.crm')\n",
+            "f.py": "import importlib\nimportlib.import_module(name)\n",
         },
     )
     flagged = sorted(p.split(":")[0] for p in core_app_imports(core))
-    assert flagged == ["a.py", "b.py", "d.py", "e.py", "sub/c.py"]
+    assert flagged == ["a.py", "b.py", "d.py", "e.py", "f.py", "sub/c.py"]
 
 
 def test_core_never_imports_an_app():
@@ -94,11 +108,11 @@ def test_table_guard_flags_a_made_up_violation(tmp_path):
     core = _tree(
         tmp_path / "core",
         {
-            "ok.py": 'q = "SELECT * FROM core_users"\nn = "crm_dealsx"\n',
-            "bad.py": 'def f(t):\n    return f"SELECT * FROM crm_deals WHERE id = {t}"\n',
+            "ok.py": 'q = "SELECT * FROM core_users"\nn = "crm_dealsx"\nk = body["crm_deals"]\n',
+            "bad.py": 'def f(t):\n    return f"SELECT * FROM crm_deals WHERE id = {t}"\nq = "delete from CRM_DEALS"\n',
         },
     )
-    assert table_mentions(core, {"crm_deals"}) == ["bad.py:2: crm_deals"]
+    assert sorted(table_mentions(core, {"crm_deals"})) == ["bad.py:2: crm_deals", "bad.py:3: CRM_DEALS"]
 
 
 def test_core_sql_never_names_an_app_table(db):
