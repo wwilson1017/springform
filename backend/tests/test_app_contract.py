@@ -7,7 +7,7 @@ import importlib.util
 import json
 import re
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -108,6 +108,20 @@ CORE_IMPORT_EXCEPTIONS = frozenset(
 )
 
 
+def _bound_module(module: str, name: str) -> str:
+    """The module `from <module> import <name>` reaches: a submodule, a module re-exported by
+    `module` (`from backend.core.contacts.api import service`), else `module` itself."""
+    try:
+        return importlib.import_module(f"{module}.{name}").__name__
+    except ImportError:
+        pass
+    try:
+        obj = getattr(importlib.import_module(module), name, None)
+    except ImportError:
+        return module
+    return obj.__name__ if isinstance(obj, ModuleType) else module
+
+
 def _core_imports(app_dir: Path) -> set[tuple[str, str]]:
     found = set()
     for path in app_dir.rglob("*.py"):
@@ -123,13 +137,7 @@ def _core_imports(app_dir: Path) -> set[tuple[str, str]]:
                     continue
                 if module != "backend" and module != "backend.core" and not module.startswith("backend.core."):
                     continue
-                names = []
-                for alias in node.names:
-                    child = REPO_ROOT.joinpath(*module.split("."), alias.name)
-                    if child.with_suffix(".py").is_file() or child.is_dir():
-                        names.append(f"{module}.{alias.name}")
-                    else:
-                        names.append(module)
+                names = [_bound_module(module, alias.name) for alias in node.names]
             else:
                 continue
             for name in names:
@@ -277,9 +285,9 @@ def test_installed_app_meets_the_contract(app_dir, tmp_path):
 
 def test_core_import_exceptions_are_current():
     imports = {pair for app_dir in INSTALLED for pair in _core_imports(app_dir)}
-    assert imports, "found no core imports in installed apps"
     # simplification: forks can drop an app or an internal import but cannot edit this list.
     if not (REPO_ROOT / "FORK.md").exists():
+        assert imports, "found no core imports in installed apps"
         gone = CORE_IMPORT_EXCEPTIONS - imports
         assert not gone, f"delete these gone core import exceptions: {sorted(gone)}"
 
@@ -419,6 +427,7 @@ from .. import x
         ("import backend.core.contacts.api.internal", "backend.core.contacts.api.internal"),
         ("from backend.core.contacts.api.internal import fn", "backend.core.contacts.api.internal"),
         ("from ...core.agent import history", "backend.core.agent.history"),
+        ("from backend.core.contacts.api import service", "backend.core.contacts.service"),
     ]:
         assert disallowed(source) == {("shop/service.py", module)}, source
 
