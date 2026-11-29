@@ -57,6 +57,7 @@ def get_tools() -> list[ToolSpec]:
             },
             writes=False,
             handler=_search,
+            reads=lambda args, result: [],  # facts and context files are not records (admin-only files: agent.md §3.9)
         ),
         ToolSpec(
             name="core_memory_remember",
@@ -74,6 +75,7 @@ def get_tools() -> list[ToolSpec]:
             handler_in=_remember,
             targets=_no_targets,
             summary="Save this fact to the business memory.",
+            reads=lambda args, result: [],  # the saved fact, no record
         ),
         ToolSpec(
             name="core_context_file_read",
@@ -81,6 +83,7 @@ def get_tools() -> list[ToolSpec]:
             input_schema={"type": "object", "properties": {"filename": {"type": "string"}}, "required": ["filename"]},
             writes=False,
             handler=_read_file,
+            reads=lambda args, result: [],  # a context file is not a record (admin-only files: agent.md §3.9)
         ),
         ToolSpec(
             name="core_context_file_write",
@@ -109,5 +112,6 @@ def get_tools() -> list[ToolSpec]:
             mcp_exposed=False,
             enabled=lambda user: user.is_admin,
             summary="Replace this context file with the content below.",
+            reads=lambda args, result: [],  # file metadata, no record
         ),
     ]

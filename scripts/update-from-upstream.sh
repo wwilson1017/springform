@@ -4,8 +4,8 @@
 #   scripts/update-from-upstream.sh v0.2.0
 #
 # Fetches the tag, merges it on branch upstream-vX.Y.Z (from origin/master), moves the pin in
-# FORK.md, regenerates the API types, runs the backend and frontend suites and the fork scope
-# check, pushes, and opens the PR. A merge conflict stops it: resolve and commit, then finish the
+# FORK.md, regenerates the API types, commits, runs scripts/check.sh (CI's checks, fork scope
+# included), pushes, and opens the PR. A merge conflict stops it: resolve and commit, then finish the
 # remaining steps by hand.
 set -euo pipefail
 tag=${1:?usage: scripts/update-from-upstream.sh vX.Y.Z}
@@ -28,7 +28,7 @@ branch=upstream-$tag
 git switch --quiet -c "$branch" origin/master
 if ! git merge --quiet --no-edit -m "Merge upstream $tag" "$tag"; then
   echo "Merge conflicts. Resolve and commit them, then: bump 'upstream:' in FORK.md," \
-    "run scripts/gen-types.sh and the suites, push, and open the PR." >&2
+    "run scripts/gen-types.sh, commit, run scripts/check.sh, push, and open the PR." >&2
   exit 1
 fi
 sed -i.bak "s/^upstream:.*/upstream: $tag/" FORK.md && rm FORK.md.bak
@@ -36,15 +36,13 @@ sed -i.bak "s/^upstream:.*/upstream: $tag/" FORK.md && rm FORK.md.bak
 uv sync --frozen
 (cd frontend && npm ci)   # gen-types needs node_modules
 scripts/gen-types.sh
-uv run ruff check .
-uv run pytest -q
-(cd frontend && npm run lint && npm run typecheck && npm test && npm run build)
 git add FORK.md frontend/src/core/api/types.gen.ts
 types_line=
 git diff --quiet --cached -- frontend/src/core/api/types.gen.ts || types_line="
 - Regenerates \`frontend/src/core/api/types.gen.ts\`"
 git commit --quiet -m "Update to upstream $tag"
-scripts/check-fork-scope.sh
+# After the commit: the scope check reads HEAD, and check.sh's types diff needs the file committed.
+scripts/check.sh
 
 git push --quiet -u origin "$branch"
 # --repo: in a fork clone gh may otherwise resolve to the public upstream. The label keeps an
@@ -60,4 +58,4 @@ update conflicts on every line upstream changes twice (\`springform-version\` fi
 - Merges upstream tag \`$tag\` and moves the pin in \`FORK.md\`$types_line
 - What changed upstream: $upstream_url/blob/$tag/CHANGELOG.md
 
-Test plan: backend and frontend suites and the fork scope check passed locally; CI reruns them."
+Test plan: \`scripts/check.sh\` (CI's checks) passed locally; CI reruns them."

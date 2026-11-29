@@ -11,7 +11,7 @@ The app contract replaces the 25 core edits a previous CakeCRM fork needed. An a
 
 | Field | Type | Rule |
 |---|---|---|
-| `slug` | string | `^[a-z][a-z0-9_]{1,29}$`. Equals the folder name. **Permanent**: it is baked into table names. Reserved: `core`, `api`, `auth`, `mcp`, `up`, `assets`, `agent`, `me`, `health`, `settings`, `people`, `organizations`, `guide`, `requests`, `login`, `setup`, `invite`, `changelog`, `backups`, `jobs`, `sheets`, `notifications`, `reminders`, `whisk`, `files`, `timeline`, `export`, `reports`, `reset-password`. A slug may not start with `core_`, and may not equal another installed slug + `_` + anything (prefix collision: `crm` and `crm_x` cannot both be installed). |
+| `slug` | string | `^[a-z][a-z0-9_]{1,29}$`. Equals the folder name. **Permanent**: it is baked into table names. Reserved: the names in `backend/core/reserved_slugs.json` (core's pages and top-level routes). A slug may not start with `core_`, and may not equal another installed slug + `_` + anything (prefix collision: `crm` and `crm_x` cannot both be installed). |
 | `name` | string | Display name (launcher tile, settings section). |
 | `description` | string | Launcher/tile description. |
 | `path` | string | Must equal `/<slug>`. |
@@ -77,7 +77,7 @@ The current fixture manifest (`backend/apps/example/app.json`):
 
 ### `api.py` and the import rule
 
-1. Another app (or core) may import an app only through `backend.apps.<x>.api`, in any form: `from backend.apps.<x> import api` (with or without `as`), `import backend.apps.<x>.api`, or `from backend.apps.<x>.api import …`. One exception: files under an app's `tests/` may also import another app's `seed` to set up data (`seed.sample(conn)`); runtime code may not. The contract test parses each app's Python with `ast` and flags any other `backend.apps.<other>` import, and any relative import that leaves the app package (`from .. import api` in `tests/test_x.py` stays inside it).
+1. Another app may import an app only through `backend.apps.<x>.api`, in any form: `from backend.apps.<x> import api` (with or without `as`), `import backend.apps.<x>.api`, or `from backend.apps.<x>.api import …`. One exception: files under an app's `tests/` may also import another app's `seed` to set up data (`seed.sample(conn)`); runtime code may not. The contract test parses each app's Python with `ast` and flags any other `backend.apps.<other>` import, and any relative import that leaves the app package (`from .. import api` in `tests/test_x.py` stays inside it). Core never imports an app: `registry.discover` loads app modules by name, and `backend/tests/test_core_boundary.py` (with `frontend/src/core/apps/boundary.test.ts` for `src/core` and `src/shared`) fails any other import.
 2. Every published function has `fn(...)` and `fn_in(conn, ...)` forms (`database-and-transactions.md` §3).
 
 Published APIs the plan fixes so far:

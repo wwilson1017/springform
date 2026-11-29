@@ -5,6 +5,8 @@
  */
 import manifests from 'virtual:springform-apps';
 import { describe, expect, it } from 'vitest';
+import rootSource from '../Root.tsx?raw';
+import { coreRoutes } from '../shell/coreRoutes';
 import type { AppContributions, AppModule } from './types';
 import { appBySlug, navItems, recordPanelsFor, settingsCardsFor } from './registry';
 
@@ -18,6 +20,20 @@ const sources = import.meta.glob<string>('../../apps/**/*.{ts,tsx}', { query: '?
 /** '../../apps/<slug>/…' -> '<slug>' */
 const slugOf = (path: string) => path.split('/')[3];
 const manifestSlugs = manifests.map((m) => m.slug).sort();
+
+const reservedFiles = Object.values(
+  import.meta.glob<string[]>('../../../../backend/core/reserved_slugs.json', { eager: true, import: 'default' }),
+);
+const reserved = new Set(['', ...reservedFiles.flat()]);
+
+const firstSegment = (path: string) => path.replace(/^\//, '').split('/')[0];
+
+function unreservedPages(paths: string[], reserved: Set<string>): string[] {
+  return paths.filter((path) => {
+    const segment = firstSegment(path);
+    return segment !== '' && segment !== '*' && !reserved.has(segment);
+  });
+}
 
 /**
  * Every import specifier in a source (static, re-export, side-effect and dynamic) that resolves
@@ -44,27 +60,22 @@ describe('app contract', () => {
   });
 
   it('no app takes a path the shell reserves for core pages', () => {
-    // The shell's core pages: '/', /login, /setup, /invite/:token, /people(/:id),
-    // /organizations(/:id), /settings/*, /guide, /requests, /changelog, /backups, /jobs, /whisk,
-    // /reminders, /notifications. An app on one of these would be shadowed or shadow core.
-    const reserved = new Set([
-      '',
-      'login',
-      'setup',
-      'invite',
-      'people',
-      'organizations',
-      'settings',
-      'guide',
-      'requests',
-      'changelog',
-      'backups',
-      'jobs',
-      'whisk',
-      'reminders',
-      'notifications',
-    ]);
+    expect(reservedFiles).toHaveLength(1);
     for (const m of manifests) expect(reserved.has(m.path.split('/')[1] ?? ''), `${m.slug} path ${m.path}`).toBe(false);
+  });
+
+  it('detects an unreserved first segment on a nested page', () => {
+    expect(unreservedPages(['login', 'nope/:id'], new Set(['login']))).toEqual(['nope/:id']);
+  });
+
+  it('reserves the first segment of every core page', () => {
+    const paths = [
+      ...coreRoutes('public').map((route) => route.path),
+      ...coreRoutes('shell').map((route) => route.path),
+      ...Array.from(rootSource.matchAll(/\bpath\s*=\s*(["'])(.*?)\1/g), (match) => match[2]),
+    ];
+    expect(paths.map(firstSegment)).toEqual(expect.arrayContaining(['login', 'settings', 'people']));
+    expect(unreservedPages(paths, reserved)).toEqual([]);
   });
 
   it('every manifest has contributions.ts and index.tsx, and every app folder a manifest', () => {
