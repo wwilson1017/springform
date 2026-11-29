@@ -4591,6 +4591,33 @@ export interface components {
             /** Started On */
             started_on: string | null;
         };
+        /** ContactLinkPatch */
+        ContactLinkPatch: {
+            /** Ended On */
+            ended_on?: string | null;
+            /** Is Primary */
+            is_primary?: boolean | null;
+            /** New Role */
+            new_role?: string | null;
+            /** Organization Id */
+            organization_id: number;
+            /** Person Id */
+            person_id: number;
+            /**
+             * Role
+             * @default
+             */
+            role: string;
+            /** Started On */
+            started_on?: string | null;
+        };
+        /** ContactMergeIn */
+        ContactMergeIn: {
+            /** Source Id */
+            source_id: number;
+            /** Target Id */
+            target_id: number;
+        };
         /** ContactSearchHit */
         ContactSearchHit: {
             /** Email */
@@ -4750,6 +4777,14 @@ export interface components {
         CredentialsIn: {
             /** Service Account Json */
             service_account_json: string;
+        };
+        /** CrmResetIn */
+        CrmResetIn: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: "RESET";
         };
         /** CrmSettings */
         CrmSettings: {
@@ -5025,6 +5060,14 @@ export interface components {
              * @default 0
              */
             value_cents: number;
+        };
+        /** DealMergeIn */
+        DealMergeIn: {
+            /**
+             * Source Id
+             * @description The deal folded into this one and archived
+             */
+            source_id: number;
         };
         /** DealPatch */
         DealPatch: {
@@ -5759,6 +5802,11 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** LauncherLinkPatch */
+        LauncherLinkPatch: {
+            /** Hidden */
+            hidden: boolean;
+        };
         /** LinkIn */
         LinkIn: {
             /** Ended On */
@@ -6205,6 +6253,13 @@ export interface components {
             current: string;
             /** New */
             new: string;
+        };
+        /** PasswordResetIn */
+        PasswordResetIn: {
+            /** Password */
+            password: string;
+            /** Token */
+            token: string;
         };
         /** Person */
         Person: {
@@ -7762,61 +7817,6 @@ export interface components {
             /** Version */
             version: string;
         };
-        /** MergeIn */
-        backend__apps__crm__models__MergeIn: {
-            /**
-             * Source Id
-             * @description The deal folded into this one and archived
-             */
-            source_id: number;
-        };
-        /** ResetIn */
-        backend__apps__crm__models__ResetIn: {
-            /**
-             * Confirm
-             * @constant
-             */
-            confirm: "RESET";
-        };
-        /** ResetIn */
-        backend__core__auth__invites__ResetIn: {
-            /** Password */
-            password: string;
-            /** Token */
-            token: string;
-        };
-        /** LinkPatch */
-        backend__core__contacts__router__LinkPatch: {
-            /** Ended On */
-            ended_on?: string | null;
-            /** Is Primary */
-            is_primary?: boolean | null;
-            /** New Role */
-            new_role?: string | null;
-            /** Organization Id */
-            organization_id: number;
-            /** Person Id */
-            person_id: number;
-            /**
-             * Role
-             * @default
-             */
-            role: string;
-            /** Started On */
-            started_on?: string | null;
-        };
-        /** MergeIn */
-        backend__core__contacts__router__MergeIn: {
-            /** Source Id */
-            source_id: number;
-            /** Target Id */
-            target_id: number;
-        };
-        /** LinkPatch */
-        backend__core__platform__router__LinkPatch: {
-            /** Hidden */
-            hidden: boolean;
-        };
     };
     responses: never;
     parameters: never;
@@ -9092,7 +9092,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["backend__core__auth__invites__ResetIn"];
+                "application/json": components["schemas"]["PasswordResetIn"];
             };
         };
         responses: {
@@ -10209,7 +10209,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["backend__core__contacts__router__LinkPatch"];
+                "application/json": components["schemas"]["ContactLinkPatch"];
             };
         };
         responses: {
@@ -10330,7 +10330,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["backend__core__contacts__router__MergeIn"];
+                "application/json": components["schemas"]["ContactMergeIn"];
             };
         };
         responses: {
@@ -10580,7 +10580,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["backend__core__contacts__router__MergeIn"];
+                "application/json": components["schemas"]["ContactMergeIn"];
             };
         };
         responses: {
@@ -11603,7 +11603,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["backend__core__platform__router__LinkPatch"];
+                "application/json": components["schemas"]["LauncherLinkPatch"];
             };
         };
         responses: {
@@ -13941,7 +13941,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["backend__apps__crm__models__MergeIn"];
+                "application/json": components["schemas"]["DealMergeIn"];
             };
         };
         responses: {
@@ -14373,7 +14373,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["backend__apps__crm__models__ResetIn"];
+                "application/json": components["schemas"]["CrmResetIn"];
             };
         };
         responses: {

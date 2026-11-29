@@ -501,3 +501,45 @@ def test_model_name_check_catches_what_openapi_renames():
     names = set(api.openapi()["components"]["schemas"])
     assert {"backend__apps__alpha__models__Badge", "backend__apps__beta__models__Badge"} <= names
     assert "Badge" not in names
+
+
+def openapi_name_collisions(schema: dict) -> list[str]:
+    """Schema names are global across core, apps and forks: when two differing models share a class
+    name, FastAPI renames both to `backend__<module>__<Class>`. Any such name fails, grouped by class."""
+    modules: dict[str, list[str]] = {}
+    for name in schema.get("components", {}).get("schemas", {}):
+        if name.startswith("backend__"):
+            module, _, cls = name.rpartition("__")
+            modules.setdefault(cls, []).append(module.replace("__", "."))
+    return [
+        f"model {cls!r} is defined in {' and '.join(sorted(mods))}; schema names are global, so rename one"
+        for cls, mods in sorted(modules.items())
+    ]
+
+
+def test_no_two_api_models_share_a_name(app):
+    schema = app.openapi()
+    assert "PasswordResetIn" in schema["components"]["schemas"], "the walk missed core's models"
+    assert openapi_name_collisions(schema) == []
+
+
+def test_openapi_name_check_names_both_models():
+    def model(module: str, name: str, field: str) -> type[BaseModel]:
+        fields: dict[str, Any] = {field: (int, ...)}
+        return create_model(name, __module__=module, **fields)
+
+    router = APIRouter()
+    for i, m in enumerate(
+        [
+            model("backend.core.thing.router", "MergeIn", "a"),
+            model("backend.apps.widgets.models", "MergeIn", "b"),
+            model("backend.apps.widgets.models", "WidgetIn", "c"),
+        ]
+    ):
+        router.add_api_route(f"/{i}", lambda: None, response_model=m)
+    api = FastAPI()
+    api.include_router(router)
+    assert openapi_name_collisions(api.openapi()) == [
+        "model 'MergeIn' is defined in backend.apps.widgets.models and backend.core.thing.router; "
+        "schema names are global, so rename one"
+    ]

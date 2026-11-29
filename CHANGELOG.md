@@ -18,6 +18,12 @@ Conventions:
 
 ## [Unreleased]
 
+### Changed
+
+- A backend test now fails when two API models share a class name anywhere (core, built-in apps
+  or a fork's apps), naming both modules. Six such models were renamed, so the generated types
+  carry no `backend__…` names. Routes and fields are unchanged.
+
 ## [0.4.1] - 2026-11-27
 
 A fork whose apps fill Whisk's prompt budget passes CI again.
