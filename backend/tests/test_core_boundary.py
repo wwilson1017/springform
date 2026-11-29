@@ -56,17 +56,18 @@ def core_app_imports(root: Path) -> list[str]:
 
 def table_mentions(root: Path, names: set[str]) -> list[str]:
     """Every place a string literal in core Python, or core's .sql, names one of `names` where SQL
-    takes a table (after FROM, JOIN, INTO, UPDATE, TABLE, REFERENCES, EXISTS, or in a FROM list),
+    takes a table (after FROM, JOIN, INTO, UPDATE, TABLE, REFERENCES, EXISTS, in a FROM list, or as
+    the ON table of an index or trigger),
     matched case-insensitively as SQLite resolves identifiers. A column or dictionary key that
     happens to equal an app table's name is not a reference."""
     if not names:
         return []
     name = "|".join(map(re.escape, sorted(names)))
     q = r"[\"`\[]?"
-    pattern = re.compile(
-        rf"\b(?:FROM|JOIN|INTO|UPDATE|TABLE|REFERENCES|EXISTS)\s+(?:{q}\w+{q}\s*(?:(?:AS\s+)?\w+\s*)?,\s*)*{q}({name})\b",
-        re.I,
-    )
+    tables = rf"\b(?:FROM|JOIN|INTO|UPDATE|TABLE|REFERENCES|EXISTS)\s+(?:{q}\w+{q}\s*(?:(?:AS\s+)?\w+\s*)?,\s*)*"
+    index = rf"\bON\s+(?={q}(?:{name}){q}\s*\()"  # CREATE INDEX … ON t(…); a join's ON is not followed by "("
+    trigger = r"\b(?:INSERT|DELETE|UPDATE)(?:\s+OF\s+[\w\s,\"]+?)?\s+ON\s+"  # CREATE TRIGGER … AFTER UPDATE OF c ON t
+    pattern = re.compile(rf"(?:{tables}|{index}|{trigger}){q}({name})\b", re.I)
     found = []
     for path in sorted(root.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -124,6 +125,9 @@ def test_table_guard_flags_a_made_up_violation(tmp_path):
             "bad.py": 'def f(t):\n    return f"SELECT * FROM crm_deals WHERE id = {t}"\nq = "delete from CRM_DEALS"\n'
             'j = "SELECT 1 FROM core_users u, \\"crm_deals\\" d"\n',
             "migrations/1_core_view.sql": "CREATE VIEW core_deal_count AS SELECT count(*) FROM crm_deals;\n",
+            "migrations/2_core_index.sql": "CREATE INDEX core_deal_owner ON crm_deals(owner_id);\n",
+            "migrations/3_core_trigger.sql": "CREATE TRIGGER core_t AFTER UPDATE OF stage ON crm_deals BEGIN SELECT 1; END;\n",
+            "migrations/4_core_ok.sql": "SELECT 1 FROM core_users u JOIN core_people p ON crm_deals = p.id;\n",
         },
     )
     assert sorted(table_mentions(core, {"crm_deals"})) == [
@@ -131,6 +135,8 @@ def test_table_guard_flags_a_made_up_violation(tmp_path):
         "bad.py:3: CRM_DEALS",
         "bad.py:4: crm_deals",
         "migrations/1_core_view.sql: crm_deals",
+        "migrations/2_core_index.sql: crm_deals",
+        "migrations/3_core_trigger.sql: crm_deals",
     ]
 
 
