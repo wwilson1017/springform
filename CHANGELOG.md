@@ -26,6 +26,8 @@ Conventions:
 - `scripts/update-from-upstream.sh` runs `scripts/check.sh` instead of its own shorter list, so a
   fork's update also checks formatting and types as CI does; `scripts/check.sh` now runs the fork
   scope check first.
+- The app contract test now reports the app file and core module for imports outside the published
+  list. Forks see this failure when an app adds a new internal import.
 
 ### Fixed
 
