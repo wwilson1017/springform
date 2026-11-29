@@ -11,6 +11,8 @@ The fixtures and guards live in a pytest plugin, `backend/testing/fixtures.py`, 
 
 **App tests** go in `backend/apps/<slug>/tests/` (with an `__init__.py`, so two apps can both have a `test_api.py`). `scripts/new-app.sh` scaffolds the folder with a starter test. They get every fixture below, the autouse isolation and the skip/xfail ban with no conftest of their own; a fork never edits `backend/tests/` or `backend/testing/`. Import the app absolutely (`from backend.apps.<slug> import api`): the contract test rejects relative imports that leave the app package. `backend/apps/example/tests/` is the worked example. `PASSWORD` and `make_client` import from `backend.testing.fixtures`.
 
+Upstream's CRM and Todos tests are the exception: they live in `backend/tests/` (`test_crm_*`, `test_todos_*`) and stay upstream-owned, so a fork does not edit them. A fork that customises a built-in app adds its own tests in `backend/apps/<slug>/tests/` (`forks.md` §4); they can go upstream together with the improvement they cover. A change that upstream's tests forbid is proposed upstream, not made in the fork.
+
 
 1. **Real temp SQLite.** `db(tmp_path)` runs all migrations (core, then every app) on a fresh file. No services.
 2. **No FakeConn.** Never fake the connection or the database.
@@ -292,11 +294,11 @@ CI job (beside Frontend in `.github/workflows/ci.yml`):
 
 ## 6. CI (`.github/workflows/ci.yml`)
 
-Structure copied from CakeCRM: SHA-pinned actions, ruff check and ruff format, pyright, an import check, pytest, frontend build / lint / Prettier / test + the types diff, the browser smoke (§4), gitleaks, the image test. Required checks for branch protection: **Backend**, **Frontend**, **Secret scan**, and **Fork scope** (which always runs and passes upstream, where there is no `FORK.md`; `forks.md`).
+Structure copied from CakeCRM: SHA-pinned actions, ruff check and ruff format, pyright, an import check, pytest, frontend build / lint / Prettier / test + the types diff, the browser smoke (§4), gitleaks, the image test. Required checks for branch protection (upstream and forks) are listed once, in `docs/AUTO_ISSUES.md` ("Repo prerequisites"). **Fork scope** always runs and passes upstream, where there is no `FORK.md` (`forks.md`).
 
 The Backend job ends by writing the Whisk prompt size and chat tool surface to its job summary (`test_prompt_budget.py` with `PROMPT_REPORT`, §2 Whisk).
 
-`scripts/check.sh` runs the Backend and Frontend jobs' checks locally; run it before a PR.
+`scripts/check.sh` runs the Fork scope, Backend and Frontend jobs' checks locally; run it before a PR. `scripts/update-from-upstream.sh` runs it too, so a fork's update and CI check the same list.
 
 ## Tests that pin this
 

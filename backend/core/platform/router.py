@@ -32,7 +32,7 @@ class AppOrder(BaseModel):
     slugs: list[str]
 
 
-class LinkPatch(BaseModel):
+class LauncherLinkPatch(BaseModel):
     hidden: bool
 
 
@@ -78,7 +78,7 @@ def launcher_links_list(user: User = Depends(current_user)) -> list[dict]:
 
 
 @launcher_router.patch("/links/{link_id}", response_model=list[models.LauncherLink])
-def launcher_links_patch(link_id: int, body: LinkPatch, user: User = Depends(require_admin)) -> list[dict]:
+def launcher_links_patch(link_id: int, body: LauncherLinkPatch, user: User = Depends(require_admin)) -> list[dict]:
     service.set_link_hidden(link_id, body.hidden)
     return service.launcher_links(user)
 

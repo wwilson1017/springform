@@ -32,6 +32,7 @@ from backend.apps.crm.models import (
     Board,
     BulkMoveIn,
     BulkMoveOut,
+    CrmResetIn,
     CrmSettings,
     CrmSettingsPatch,
     Dashboard,
@@ -39,20 +40,19 @@ from backend.apps.crm.models import (
     DealDetail,
     DealHealth,
     DealIn,
+    DealMergeIn,
     DealPatch,
     DuplicateGroup,
     ImportConfirmIn,
     ImportParsed,
     ImportResult,
     LostIn,
-    MergeIn,
     Meta,
     OrganizationRollup,
     PersonScore,
     PipelineAnalytics,
     Provenance,
     ProvenanceConfirmIn,
-    ResetIn,
     ResetOut,
     ScoresBackfillOut,
     Stage,
@@ -166,7 +166,7 @@ def restore_deal(deal_id: int, user: User = Depends(current_user)) -> dict:
 
 
 @router.post("/deals/{deal_id}/merge", response_model=Deal)
-def merge_deals(deal_id: int, body: MergeIn, user: User = Depends(current_user)) -> dict:
+def merge_deals(deal_id: int, body: DealMergeIn, user: User = Depends(current_user)) -> dict:
     """Fold body.source_id into this deal; the source is archived."""
     return deals.merge(user, deal_id, body.source_id)
 
@@ -395,7 +395,7 @@ def dismiss_onboarding(user: User = Depends(current_user)) -> dict:
 
 
 @router.post("/reset", response_model=ResetOut)
-def reset(body: ResetIn, user: User = Depends(require_admin)) -> dict:
+def reset(body: CrmResetIn, user: User = Depends(require_admin)) -> dict:
     """Delete every deal and activity (with their notes, files and history); keep people and
     organizations. Body {"confirm": "RESET"}."""
     return meta.reset(user)
