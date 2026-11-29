@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, ValidationError, create_model
+from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 from backend.core import db as core_db, entities, registry
 from backend.core.auth.deps import require_roles
@@ -505,15 +505,22 @@ def test_model_name_check_catches_what_openapi_renames():
 
 def renamed_schemas(schema: dict) -> list[str]:
     """Schema names are global across core, apps and forks. When two differing models share a class
-    name, FastAPI renames them (`backend__<module>__<Class>`, or `<Class>-Input`/`-Output` when one
-    is only read and the other only returned), so a schema whose name is not its title failed."""
+    name, FastAPI renames them `backend__<module>__<Class>`, or `<Class>-Input`/`-Output` when one is
+    only read and the other only returned (as it does for one model that reads and returns different
+    shapes). Either way the generated type under the plain name disappears, so both fail."""
     renamed: dict[str, list[str]] = {}
-    for name, body in schema.get("components", {}).get("schemas", {}).items():
-        if body.get("title", name) != name:
-            renamed.setdefault(body["title"], []).append(name)
+    for name in schema.get("components", {}).get("schemas", {}):
+        if name.startswith("backend__"):
+            renamed.setdefault(name.rpartition("__")[2], []).append(name)
+        elif m := re.fullmatch(r"(.+)-(Input|Output)", name):
+            renamed.setdefault(m[1], []).append(name)
 
-    def modules(cls: str) -> list[str]:
-        found, todo = set(), [BaseModel]
+    def modules(cls: str, names: list[str]) -> list[str]:
+        # simplification: Input/Output modules come from BaseModel subclasses, so a dataclass is
+        # missed; upgrade path: record the classes behind each ref in FastAPI's schema generator.
+        found = {n.removeprefix("backend__").rpartition("__")[0].replace("__", ".") for n in names if "__" in n}
+        found = {f"backend.{m}" for m in found}
+        todo: list[type] = [BaseModel]
         while todo:
             for sub in todo.pop().__subclasses__():
                 todo.append(sub)
@@ -522,8 +529,9 @@ def renamed_schemas(schema: dict) -> list[str]:
         return sorted(found)
 
     return [
-        f"model {cls!r} became {' and '.join(sorted(names))}: two models share the name"
-        f" (defined in {' and '.join(modules(cls)) or 'unknown modules'}); schema names are global, so rename one"
+        f"model {cls!r} became {' and '.join(sorted(names))}: two models share the name, or one reads and"
+        f" returns different shapes (defined in {' and '.join(modules(cls, names)) or 'unknown modules'});"
+        " schema names are global, so rename one"
         for cls, names in sorted(renamed.items())
     ]
 
@@ -549,11 +557,15 @@ def test_renamed_schema_check_names_both_models():
     router.get("/a", response_model=model("backend.core.thing.router", "ThingOut", "a"))(lambda: None)
     router.get("/b", response_model=model("backend.apps.widgets.models", "ThingOut", "b"))(lambda: None)
     router.get("/c", response_model=model("backend.apps.widgets.models", "WidgetOut", "c"))(lambda: None)
+    router.get("/d", response_model=create_model("Fancy", __config__=ConfigDict(title="Custom"), c=(int, ...)))(
+        lambda: None
+    )
     api = FastAPI()
     api.include_router(router)
     both, hint = "backend.apps.widgets.models and backend.core.thing.router", "schema names are global, so rename one"
+    why = "two models share the name, or one reads and returns different shapes"
     assert renamed_schemas(api.openapi()) == [
-        f"model 'ThingIn' became ThingIn-Input and ThingIn-Output: two models share the name (defined in {both}); {hint}",
+        f"model 'ThingIn' became ThingIn-Input and ThingIn-Output: {why} (defined in {both}); {hint}",
         "model 'ThingOut' became backend__apps__widgets__models__ThingOut and backend__core__thing__router__ThingOut:"
-        f" two models share the name (defined in {both}); {hint}",
+        f" {why} (defined in {both}); {hint}",
     ]
