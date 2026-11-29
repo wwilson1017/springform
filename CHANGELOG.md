@@ -18,6 +18,11 @@ Conventions:
 
 ## [Unreleased]
 
+### Fixed
+
+- A form the server rejects for a wrong-shaped field now says which field and why
+  (`value_cents: Input should be a valid integer`) instead of "Unprocessable Entity" or nothing.
+
 ## [0.4.1] - 2026-11-27
 
 A fork whose apps fill Whisk's prompt budget passes CI again.

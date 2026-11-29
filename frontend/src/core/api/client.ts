@@ -36,17 +36,36 @@ function redirectOn401(status: number): boolean {
   return true;
 }
 
+/**
+ * A validation 422's `detail` is a list of `{loc, msg}`, so `detail` stays a string: one
+ * `field: message` per entry, e.g. "value_cents: Input should be a valid integer". `loc` starts
+ * with where the value came from (`body`, `query`, `path`), which a person doesn't need.
+ */
+function validationText(detail: unknown): string {
+  if (!Array.isArray(detail)) return '';
+  return detail
+    .map((e: { loc?: unknown; msg?: unknown }) => {
+      if (typeof e?.msg !== 'string') return '';
+      const loc = Array.isArray(e.loc) ? e.loc : [];
+      const field = loc.slice(['body', 'query', 'path'].includes(loc[0]) ? 1 : 0).join('.');
+      return field ? `${field}: ${e.msg}` : e.msg;
+    })
+    .filter(Boolean)
+    .join('; ');
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin', ...init });
   // Never settle: the page is navigating away, and throwing would flash every caller's
   // "Couldn't save" state in the instant before it does.
   if (redirectOn401(res.status)) return new Promise<never>(() => {});
   if (!res.ok) {
-    let detail = res.statusText;
+    // statusText is empty over HTTP/2.
+    let detail = res.statusText || `Request failed (${res.status})`;
     try {
       const body = await res.json();
-      // Only a string: FastAPI sends an ARRAY for a 422, and `detail` must stay a string.
       if (typeof body.detail === 'string' && body.detail) detail = body.detail;
+      else detail = validationText(body.detail) || detail;
     } catch {
       /* not JSON */
     }

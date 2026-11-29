@@ -40,11 +40,19 @@ describe('client', () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
-  it('keeps detail a string when FastAPI sends a 422 array, and maps 204 to undefined', async () => {
-    stub(422, { detail: [{ msg: 'field required' }] });
+  it('turns a FastAPI 422 array into field: message text, and maps 204 to undefined', async () => {
+    stub(422, {
+      detail: [
+        { loc: ['body', 'value_cents'], msg: 'Input should be a valid integer', type: 'int_parsing' },
+        { loc: ['body'], msg: 'Field required', type: 'missing' },
+      ],
+    });
     const err = await fetchJson<never>('/api/x').catch((e: ApiError) => e);
     expect(err).toBeInstanceOf(ApiError);
-    expect(typeof err.detail).toBe('string');
+    expect(err.detail).toBe('value_cents: Input should be a valid integer; Field required');
+    stub(422, { detail: [{ nonsense: true }] });
+    const bare = await fetchJson<never>('/api/x').catch((e: ApiError) => e);
+    expect(bare.detail).toBe('Request failed (422)');
     stub(204);
     expect(await del('/api/core/files/1')).toBeUndefined();
   });
