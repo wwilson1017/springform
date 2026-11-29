@@ -82,7 +82,7 @@ entity (Todos projects and areas), applied after the owning app's roles, as for 
 
 ### Validation at `build_registry()` (fails boot)
 
-`registry._problems` is the list: each check's message states its rule, and any failure stops boot, so a new source can never silently clobber or weaken another. App tools carry the `<slug>_` prefix (the contract test checks it too), core tools `core_`. One rule needs its reason here.
+`registry.build_registry` (duplicate names) and `registry._problems` (everything else) are the list: each check's message states its rule, and any failure stops boot, so a new source can never silently clobber or weaken another. App tools carry the `<slug>_` prefix (the contract test checks it too), core tools `core_`. One rule needs its reason here.
 
 **Rule 5, `targets`.** A local write has `handler_in` **and** `targets` (an external effect runs through `handler` instead). A tool that only creates a new record, and changes no existing one, returns an empty list (`targets=lambda args: []`). If the new record merely stores a reference to an existing one (a contact on a new deal), its `handler_in` checks read access on it, because the engine authorizes only what `targets` names. If the call also changes an existing record or its links (a new person linked to an organization), that record goes in `targets`, as `core_create_person` does.
 
@@ -155,7 +155,7 @@ A model call's tool calls count only when its stop reason is `tool_use`: a call 
 
 ### Provider errors and fallback
 
-`errors.classify` sorts a failed call into a class from the error event's `status`, `code` and text (providers build it with `providers.base.error_event`, which names the model in the text); the module's docstring and `errors.MESSAGES` say what the turn does for each class. A rate limit is retried once per turn and a context overflow repeats the same call once (no finished tool runs again); an overload or outage falls back, for this turn only, to the other enabled vendor's default model, else this vendor's light model, once; auth, billing, a missing model and a policy refusal fail with a message saying what an admin can do.
+`errors.classify` sorts a failed call into a class from the error event's `status`, `code` and text (providers build it with `providers.base.error_event`, which names the model in the text); the module's docstring and `errors.MESSAGES` say what the turn does for each class. A rate limit is retried once per turn and a context overflow repeats the same call once (no finished tool runs again); an overload or outage falls back, for this turn only, to the other enabled vendor's default model, else this vendor's light model, once; auth, billing, a missing model and a policy refusal fail at once with a plain message naming the model (for a bad key or a missing model, what an admin can do).
 
 **The write rule.** No fallback once a write or external-effect tool has run, or may have (`done`, `uncertain`, `executing`, `interrupted`), since the user's latest message: an approval continuation counts the approved run, an older card approved after that message counts, and so does any run still executing. A tool no longer offered counts as a write. The turn then fails with the overload message naming the model. Every failure message names the model.
 
