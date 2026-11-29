@@ -42,4 +42,18 @@ describe('SignupCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/is not @domain or name@domain/);
   });
+
+  it('names the field when the server rejects the shape of the request', async () => {
+    mockFetch({
+      'GET /api/core/settings': { body: settings([]) },
+      'PUT /api/core/settings': {
+        status: 422,
+        body: { detail: [{ loc: ['body', 'values'], msg: 'Input should be a valid dictionary', type: 'dict_type' }] },
+      },
+    });
+    render(<SignupCard />);
+    fireEvent.change(await screen.findByLabelText(/one per line/), { target: { value: '@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('values: Input should be a valid dictionary');
+  });
 });

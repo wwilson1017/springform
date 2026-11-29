@@ -11,7 +11,7 @@ The app contract replaces the 25 core edits a previous CakeCRM fork needed. An a
 
 | Field | Type | Rule |
 |---|---|---|
-| `slug` | string | `^[a-z][a-z0-9_]{1,29}$`. Equals the folder name. **Permanent**: it is baked into table names. Reserved: `core`, `api`, `auth`, `mcp`, `up`, `assets`, `agent`, `me`, `health`, `settings`, `people`, `organizations`, `guide`, `requests`, `login`, `setup`, `invite`, `changelog`, `backups`, `jobs`, `sheets`, `notifications`, `reminders`, `whisk`, `files`, `timeline`, `export`, `reports`, `reset-password`. A slug may not start with `core_`, and may not equal another installed slug + `_` + anything (prefix collision: `crm` and `crm_x` cannot both be installed). |
+| `slug` | string | `^[a-z][a-z0-9_]{1,29}$`. Equals the folder name. **Permanent**: it is baked into table names. Reserved: the names in `backend/core/reserved_slugs.json` (core's pages and top-level routes). A slug may not start with `core_`, and may not equal another installed slug + `_` + anything (prefix collision: `crm` and `crm_x` cannot both be installed). |
 | `name` | string | Display name (launcher tile, settings section). |
 | `description` | string | Launcher/tile description. |
 | `path` | string | Must equal `/<slug>`. |
@@ -77,7 +77,7 @@ The current fixture manifest (`backend/apps/example/app.json`):
 
 ### `api.py` and the import rule
 
-1. Another app (or core) may import an app only through `backend.apps.<x>.api`, in any form: `from backend.apps.<x> import api` (with or without `as`), `import backend.apps.<x>.api`, or `from backend.apps.<x>.api import …`. One exception: files under an app's `tests/` may also import another app's `seed` to set up data (`seed.sample(conn)`); runtime code may not. The contract test parses each app's Python with `ast` and flags any other `backend.apps.<other>` import, and any relative import that leaves the app package (`from .. import api` in `tests/test_x.py` stays inside it).
+1. Another app may import an app only through `backend.apps.<x>.api`, in any form: `from backend.apps.<x> import api` (with or without `as`), `import backend.apps.<x>.api`, or `from backend.apps.<x>.api import …`. One exception: files under an app's `tests/` may also import another app's `seed` to set up data (`seed.sample(conn)`); runtime code may not. The contract test parses each app's Python with `ast` and flags any other `backend.apps.<other>` import, and any relative import that leaves the app package (`from .. import api` in `tests/test_x.py` stays inside it). Core never imports an app: `registry.discover` loads app modules by name, and `backend/tests/test_core_boundary.py` (with `frontend/src/core/apps/boundary.test.ts` for `src/core` and `src/shared`) fails any other import.
 2. Every published function has `fn(...)` and `fn_in(conn, ...)` forms (`database-and-transactions.md` §3).
 3. Apps may import the core modules listed in `CORE_FOR_APPS` in `backend/tests/test_app_contract.py` and any published `backend.core.<pkg>.api` module. The contract test checks every app Python file, including tests. `CORE_IMPORT_EXCEPTIONS` records existing internal imports by app file and core module. New pairs fail in every install. Upstream, removing an internal import also requires deleting its exception. Forks may drop the import or the whole app without editing the list.
 
@@ -216,7 +216,7 @@ Falsifiable against `backend/tests/fixtures/bad_app` (the test must fail it). It
 21. `HOOKS` names only known hooks.
 22. `DEFAULTS` keys are `<slug>.<key>`.
 23. Every `publishes` name exists in `api.py` as both `name` and `name_in` (the registry also checks this at boot).
-24. No two apps define Pydantic models with the same class name (§3 rule 5); the failure names the model and both apps. Core's models are not checked (the CRM's `MergeIn` and `ResetIn` already share names with core's), so don't reuse a core model's class name either.
+24. No two apps define Pydantic models with the same class name (§3 rule 5); the failure names the model and both apps. Separately, `test_no_two_api_models_share_a_name` reads the live OpenAPI document, core's models included, and fails on any schema whose name is not its title: FastAPI's rename (`backend__<module>__<Class>`, or `<Class>-Input`/`-Output`) when two models share a class name. The failure names the model and both modules, so an app reusing a core model's name fails in its own PR.
 25. `FIELDS` is a list of valid `FieldSpec`s keyed `<slug>_<name>` on a core or own entity type, with no key twice per entity type (the registry also checks at boot).
 
 ### Vitest twin
