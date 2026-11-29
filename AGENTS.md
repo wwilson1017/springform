@@ -50,8 +50,10 @@ not `@` imports (imports load eagerly).
 | `forks.md` | Fork model, `FORK.md`, the scope check, updates from upstream, releases |
 | `source-map.md` | Where lifted code came from (with `docs/PROVENANCE.md`) |
 
-New implementation notes and design reasoning go in the matching topic doc. Change this file
-only when a core rule changes.
+A topic doc holds what code cannot say: decisions, reasons, rules and a short map of which file
+owns what. How a mechanism behaves goes in the docstring at the top of its module, and lists that
+restate code (routes, tools, events, tables, line counts, test names) are not kept by hand; a test
+caps each doc's size. Change this file only when a core rule changes.
 
 ## Hard lines
 

@@ -113,12 +113,17 @@ async def _call(fn: Callable, *args: Any) -> Any:
 
 
 async def before_model_call(state: TurnState) -> None:
+    """Before every model call: each iteration, each retry, the approval narration. The answer is
+    ignored; a hook may edit `state.messages` and `state.system`."""
     for fn in REGISTERED["before_model_call"]:
         await _call(fn, state)
 
 
 async def on_provider_error(state: TurnState, err: ProviderFailure) -> Retry | Fallback | Fail:
-    """The first non-None answer wins; none at all is `Fail()` (today's behaviour)."""
+    """When a model call's stream yields an `error` before any of its output reached the client
+    (after output, the turn fails as before). The first non-None answer wins; none at all is
+    `Fail()`. The third failure of one call ends the turn whatever a hook says
+    (`MAX_PROVIDER_FAILURES`)."""
     for fn in REGISTERED["on_provider_error"]:
         if (action := await _call(fn, state, err)) is not None:
             return action
@@ -126,8 +131,11 @@ async def on_provider_error(state: TurnState, err: ProviderFailure) -> Retry | F
 
 
 async def before_tool(state: TurnState, call: dict) -> str | None:
-    """The first non-None string refuses the call with that text. A hook may replace `call["args"]`
-    (the run, the Approve card and the handler get the new args; the model's history keeps its own)."""
+    """Before every tool call is settled (not after the write-budget stop or a halt); for the
+    lookups of a step, for each in call order before any of them runs. `call` is `{id, name, args}`,
+    a copy. The first non-None string refuses the call with that text (an `error` run, `tool_end`
+    status `error`). A hook may replace `call["args"]` (the run, the Approve card and the handler
+    get the new args; the model's history keeps its own)."""
     for fn in REGISTERED["before_tool"]:
         if (refusal := await _call(fn, state, call)) is not None:
             return refusal
@@ -135,7 +143,10 @@ async def before_tool(state: TurnState, call: dict) -> str | None:
 
 
 async def on_tool_result(state: TurnState, call: dict, run: dict) -> str:
-    """Chained: each non-None return replaces what the model is shown (`run["content"]`)."""
+    """After a call ran through `execute.run_tool`, in the model's call order; `run` is its outcome
+    plus `content`, what the model will be shown. Chained: each non-None return replaces
+    `content`. Only the model's view of this turn changes; `tool_end` and the stored run do not,
+    so a later turn sees the stored result."""
     content = run["content"]
     for fn in REGISTERED["on_tool_result"]:
         if (new := await _call(fn, state, call, {**run, "content": content})) is not None:
@@ -144,7 +155,10 @@ async def on_tool_result(state: TurnState, call: dict, run: dict) -> str:
 
 
 async def end_of_turn(state: TurnState) -> list[dict]:
-    """Events to emit, in order, just before the terminal event (`done`, or `error` with `state.error` set)."""
+    """Once, at every ending the runner reaches: `done` (the model stopped, the write budget or the
+    round limit ended it, or a write waits) and `error` (then `state.error` is the error text); not
+    on Stop, shutdown or a crash. Returns the events to emit, in order, just before the terminal
+    event."""
     events: list[dict] = []
     for fn in REGISTERED["end_of_turn"]:
         events.extend(await _call(fn, state) or [])
