@@ -27,7 +27,7 @@ The fixtures and guards live in a pytest plugin, `backend/testing/fixtures.py`, 
 ### Vitest (`frontend/vitest.config.ts`)
 
 1. A **non-UTC `TZ` pin**, so date code that assumes UTC fails.
-2. Guards: apps contract, app imports (`CORE_FOR_APPS`, the core and shared modules apps may import), bootSplit, contrast, grep guards.
+2. Guards: apps contract, bootSplit, contrast, grep guards.
 3. Fail closed: `passWithNoTests: false`, `allowOnly: false` and `expect.requireAssertions`, so an empty run or an assertion-free test is red.
 
 ### Playwright
