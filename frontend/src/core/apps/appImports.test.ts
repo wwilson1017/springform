@@ -5,6 +5,7 @@
  * entry no app imports any more fails upstream (a fork may drop an import or an app but cannot
  * edit this file). Adding to the list is an upstream change that says the module is now stable.
  */
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /** Paths under src, without extension. */
@@ -44,12 +45,24 @@ const isFork = Object.keys(import.meta.glob('../../../../FORK.md')).length > 0;
  * src, e.g. 'apps/crm/pages/Deals.tsx'.
  */
 function nonAppImports(file: string, source: string): string[] {
-  const specs = [
-    ...source.matchAll(/(?:\bfrom|\bimport\s*\(?)\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)\s*)*(['"`])([^'"`]+)\1/g),
-  ].map((m) => m[2]);
-  for (const call of source.matchAll(/import\.meta\.glob\b[^(]*\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|`[^`]*`)/g)) {
-    specs.push(...[...call[1].matchAll(/['"`]!?([^'"`]+)['"`]/g)].map((m) => m[1]));
-  }
+  // The TypeScript parser, so import text inside comments and strings is not an import.
+  const specs: string[] = [];
+  const visit = (node: ts.Node) => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
+      specs.push((node.moduleSpecifier as ts.StringLiteral).text);
+    else if (ts.isCallExpression(node)) {
+      const callee = node.expression.getText();
+      const [arg] = node.arguments;
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword && arg && ts.isStringLiteralLike(arg))
+        specs.push(arg.text);
+      else if (/^import\.meta\.glob\b/.test(callee) && arg) {
+        const patterns = ts.isArrayLiteralExpression(arg) ? arg.elements : [arg];
+        for (const p of patterns) if (ts.isStringLiteralLike(p)) specs.push(p.text.replace(/^!/, ''));
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
   const found = new Set<string>();
   for (const spec of specs) {
     let parts: string[];
@@ -117,6 +130,7 @@ describe('apps import only the published core modules', () => {
           "const S = () =>\n  import(\n    // preload\n    '../../../core/pages/Backups'\n  );",
           "import /* side effect */ '../../../core/theme/base';",
           "export { e } from /* published */ '../../../shared/icons';",
+          "const T = () => import /* preload */ ('../../../core/shell/Header');",
           'const Q = () => import(`../../../core/records/Timeline.tsx`);',
           "import { c } from '/src/core/shell/Layout';",
           "import { d } from '../../../testing';",
@@ -133,6 +147,7 @@ describe('apps import only the published core modules', () => {
         'core/pages/Backups',
         'core/theme/base',
         'shared/icons',
+        'core/shell/Header',
         'core/records/Timeline',
         'core/shell/Layout',
         'testing',
@@ -148,6 +163,9 @@ describe('apps import only the published core modules', () => {
           "import { c } from '../../todos/api';",
           "import { useState } from 'react';",
           "import manifests from 'virtual:springform-apps';",
+          "// Do not import '../../../core/shell/Layout' here.",
+          'const msg = "import { x } from \'../../../core/shell/Layout\'";',
+          'const tpl = `from "../../../core/shell/Layout"`;',
         ].join('\n'),
       ),
     ).toEqual([]);
