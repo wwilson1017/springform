@@ -6,10 +6,12 @@ version and `/api/health` reports it.
 
 Conventions:
 
-- A PR with a user-visible change adds a line under **Unreleased**, in `Added`, `Changed`, `Fixed`
-  or `Removed`.
-- A release moves Unreleased under `## [X.Y.Z] - YYYY-MM-DD`, bumps `springform-version`, and is
-  tagged `vX.Y.Z`; the tag publishes the image.
+- A PR with a user-visible change adds its own file in `changelog.d/` with an `Added`, `Changed`,
+  `Fixed`, `Removed` or `Schema` section (`changelog.d/README.md`), never a line here, so open PRs
+  do not conflict. **Unreleased** stays empty between releases.
+- A release runs `scripts/changelog.py X.Y.Z`, which folds `changelog.d/` in under
+  `## [X.Y.Z] - YYYY-MM-DD`; it bumps `springform-version` and is tagged `vX.Y.Z`; the tag
+  publishes the image.
 - **Schema**: within a major version core never drops or renames a table or column. A core column
   or table that core stops using is listed under `Schema` as
   `Deprecated: core_<table>.<column> (since X.Y.Z)`. It stays in place, nullable and unused, until
@@ -17,31 +19,6 @@ Conventions:
   it before raising `requires_core` past that major.
 
 ## [Unreleased]
-
-### Changed
-
-- A frontend test lists the core and shared modules app screens may import and fails, naming the
-  app file and module, on any other. A fork sees this failure when an app adds a new core import.
-- A backend test now fails when two API models share a class name anywhere (core, built-in apps
-  or a fork's apps), naming both modules. Six such models were renamed, so the generated types
-  carry no `backend__…` names. Routes and fields are unchanged.
-- `scripts/update-from-upstream.sh` runs `scripts/check.sh` instead of its own shorter list, so a
-  fork's update also checks formatting and types as CI does; `scripts/check.sh` now runs the fork
-  scope check first.
-- The app contract test now reports the app file and core module for imports outside the published
-  list. Forks see this failure when an app adds a new internal import.
-
-### Fixed
-
-- The app scaffold now rejects every reserved slug, including `reports`. Core also reserves
-  `docs`, `redoc`, `register`, `authorize` and `token` as app slugs and MCP server prefixes:
-  core's own routes already answered those paths, so an app there lost its page on reload. A fork
-  with an app under one of these slugs no longer starts (`slug '<name>' is reserved`), and there is
-  no supported way to rename an installed app: check your app slugs before upgrading, and open an
-  issue upstream if one matches.
-- The CRM activity list refuses a page size above 200 with a clear error, instead of accepting up to 500 and quietly returning 200.
-- A form the server rejects for a wrong-shaped field now says which field and why
-  (`value_cents: Input should be a valid integer`) instead of "Unprocessable Entity" or nothing.
 
 ## [0.4.1] - 2026-11-27
 
