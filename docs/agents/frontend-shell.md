@@ -56,7 +56,7 @@ Core areas contribute to the shell by discovery, like apps; nobody edits `Root.t
 | `src/core/<area>/nav.tsx` | `CoreNavItem[]`, `{to, label, icon, placement: "primary" \| "menu", adminOnly?, order?}` (`src/core/shell/coreNav.ts`) | `icon` is an element sized 18, not a name. `primary` items sit in the header nav after Organizations and before the apps (keep it to one per area); `menu` items in the user menu and the mobile drawer. Lower `order` first, default 100. |
 | `src/core/<area>/settingsCards.ts` | `SettingsSection[]`, `{id, label, order?, cards: [{id, title, adminOnly, Card}]}` (`src/core/settings/settingsSections.ts`) | The section id is the URL segment `/settings/<id>`. A section shows only when one of its cards does. Core sections sort by `order` (default 0) and member-visible sections take a lower `order` than admin-only ones; app sections follow. |
 
-Core page paths, pinned. Add a new one only through a `routes.tsx` module, with its first segment added to `RESERVED_SLUGS` in `backend/core/registry.py`:
+Core page paths, pinned. Add a new one only through a `routes.tsx` module, with its first segment added to `backend/core/reserved_slugs.json`:
 
 | Path | Declared in | Notes |
 |---|---|---|

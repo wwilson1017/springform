@@ -12,9 +12,15 @@ name=$2
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 [[ $slug =~ ^[a-z][a-z0-9_]{1,29}$ ]] || { echo "slug must match ^[a-z][a-z0-9_]{1,29}\$ (it becomes the table prefix)" >&2; exit 1; }
-# Keep in step with RESERVED_SLUGS in backend/core/registry.py.
-reserved=" core api auth mcp up assets agent me health settings people organizations guide requests login setup invite changelog backups jobs sheets notifications reminders whisk files timeline export "
-case "$reserved" in *" $slug "*) echo "slug '$slug' is reserved" >&2; exit 1;; esac
+python3 - "$slug" "$root/backend/core/reserved_slugs.json" <<'PYTHON'
+import json
+import sys
+
+slug, path = sys.argv[1:]
+with open(path, encoding="utf-8") as source:
+    if slug in json.load(source):
+        sys.exit(f"slug {slug!r} is reserved")
+PYTHON
 # Table ownership is by name prefix: a slug may not extend core's or another app's, nor be extended.
 for other in core $(ls "$root/backend/apps"); do
   [ "$other" = core ] || [ -f "$root/backend/apps/$other/app.json" ] || continue
