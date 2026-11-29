@@ -5,9 +5,12 @@ from typing import Any
 
 import pytest
 
+from backend.core import db
+from backend.core.agent import registry as agent_registry
 from backend.core.agent.engine import needs_confirmation
 from backend.core.agent.registry import ToolSpecError, build_registry
 from backend.core.agent.spec import ToolSpec, tool_def_sha256
+from backend.core.registry import CORE_DIR, core_packages, installed, package_for
 
 SCHEMA = {"type": "object", "properties": {}}
 NOT_A_BOOL: Any = "yes"  # the wrong type on purpose
@@ -148,38 +151,32 @@ SHIPPED = [
     "backend.apps.todos.tools",
     "backend.apps.example.tools",
 ]
-# Shipped tools whose results name no record (install-shared memory, the user's own messages), so
-# they need no `reads` for the replay recheck (authorization.md §5).
-NO_RECORDS = {
-    "core_memory_search",
-    "core_memory_remember",
-    "core_context_file_read",
-    "core_context_file_write",
-    "core_search_conversations",
-}
 
 
 def unclassified(specs) -> set[str]:
-    """Local tools that neither name their records (`reads`) nor are listed as naming none, plus
-    listed names no tool has any more: either way the replay recheck could miss a record."""
-    names = {s.name for s in specs}
-    bare = {s.name for s in specs if s.reads is None and not s.remote and not s.untrusted_source}
-    return (bare - NO_RECORDS) | (NO_RECORDS - names)
+    """Local tools that declare no `reads`. `execute.records` stores '[]' for such a core tool, so a
+    result naming a record would escape the replay recheck (authorization.md §5). A tool whose result
+    names none says so with `reads=lambda args, result: []`; an untrusted source's result is external text."""
+    return {s.name for s in specs if s.reads is None and not s.remote and not s.untrusted_source}
 
 
 def test_the_reads_guard_catches_a_tool_that_names_nothing():
-    listed = [read(name=n) for n in NO_RECORDS]
-    assert unclassified([*listed, read(reads=lambda args, result: [])]) == set()
-    assert unclassified([*listed, read(name="core_new_read")]) == {"core_new_read"}
-    assert unclassified(listed[1:]) == {listed[0].name}
+    assert unclassified([read(reads=lambda args, result: []), read(name="core_web", untrusted_source=True)]) == set()
+    assert unclassified([read(), read(name="core_new_read", reads=lambda args, result: [])]) == {"core_read"}
 
 
-def test_every_shipped_tool_names_the_records_it_returns():
-    specs = [
-        spec
-        for module in [*SHIPPED, "backend.core.agent.tools", "backend.core.skills.tools"]
-        for spec in import_module(module).get_tools()
-    ]
+def test_every_live_tool_names_the_records_it_returns(app):
+    """Walks the registry `registry.install` built, so a new tools.py is checked without editing this test."""
+    specs = agent_registry.current().all()
+    names = {s.name for s in specs}
+    assert {"core_code_read", "core_request_file", "core_web_fetch", "crm_get_deal", "todos_list"} <= names
+    walked = {
+        mods["tools"] for mods in [*core_packages().values(), *(a.modules for a in installed())] if "tools" in mods
+    }
+    for module in walked:
+        assert {t.name for t in module.get_tools()} <= names, module.__name__
+    on_disk = {f"{package_for(f.parent)}.tools" for d in (CORE_DIR, db.APPS_DIR) for f in d.glob("*/tools.py")}
+    assert {m.__name__ for m in walked} == on_disk
     assert unclassified(specs) == set()
 
 

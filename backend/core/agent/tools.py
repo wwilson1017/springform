@@ -82,6 +82,7 @@ def get_tools() -> list[ToolSpec]:
             writes=False,
             mcp_exposed=False,
             handler=_search,
+            reads=lambda args, result: [],  # the user's own messages, no record
         ),
         ToolSpec(
             name="core_remind_on_topic",
