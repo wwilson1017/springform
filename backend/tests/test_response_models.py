@@ -32,14 +32,14 @@ from backend.tests.test_routes_are_typed import in_scope
 SHAPES = Path(__file__).parent / "fixtures" / "response_shapes.json"
 OK = (200, 201, 202)
 UNPINNED = {  # "METHOD /path": why exercise() does not call this typed route yet
-    "GET /api/agent/intents": "not pinned yet",
-    "DELETE /api/agent/intents/{intent_id}": "not pinned yet",
+    "GET /api/agent/intents": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
+    "DELETE /api/agent/intents/{intent_id}": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
     "POST /api/agent/turns/{turn_id}/cancel": "not pinned yet: needs a turn still running",
     "POST /api/core/backups/destination/test": "not pinned yet: needs a reachable S3 endpoint",
-    "GET /api/core/files": "not pinned yet",
+    "GET /api/core/files": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
     "POST /api/core/files": "not pinned yet: a multipart upload",
-    "GET /api/core/notifications": "not pinned yet",
-    "POST /api/core/notifications/{notification_id}/read": "not pinned yet",
+    "GET /api/core/notifications": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
+    "POST /api/core/notifications/{notification_id}/read": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
 }
 SETTINGS_ROUTES = ("/api/core/settings", "/api/core/settings/{key}")  # bodies keyed by every setting, app keys included
 
