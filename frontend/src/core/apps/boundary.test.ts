@@ -1,7 +1,8 @@
 /**
  * The hard line "core never imports app code" (AGENTS.md), for the frontend: nothing under
  * src/core or src/shared imports from src/apps/<slug>/. The one way in is discovery, the
- * import.meta.glob calls in registry.ts (and the contract test that checks what they find).
+ * import.meta.glob calls in registry.ts (and the contract test that checks what they find), plus
+ * appImports.test.ts, which reads app sources to check which core modules they import.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -9,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 const DISCOVERY: Record<string, string[]> = {
   'core/apps/registry.ts': ['../../apps/*/contributions.ts', '../../apps/*/index.tsx'],
   'core/apps/contract.test.ts': ['../../apps/*/contributions.ts', '../../apps/*/index.tsx', '../../apps/**/*.{ts,tsx}'],
+  'core/apps/appImports.test.ts': ['../../apps/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
 };
 
 // Literal patterns only: Vite rejects a glob built from a variable.
