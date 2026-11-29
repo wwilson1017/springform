@@ -36,6 +36,8 @@ Conventions:
   no supported way to rename an installed app: check your app slugs before upgrading, and open an
   issue upstream if one matches.
 - The CRM activity list refuses a page size above 200 with a clear error, instead of accepting up to 500 and quietly returning 200.
+- A form the server rejects for a wrong-shaped field now says which field and why
+  (`value_cents: Input should be a valid integer`) instead of "Unprocessable Entity" or nothing.
 
 ## [0.4.1] - 2026-11-27
 
