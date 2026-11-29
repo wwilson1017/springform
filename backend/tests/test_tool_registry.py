@@ -156,13 +156,13 @@ SHIPPED = [
 def unclassified(specs) -> set[str]:
     """Local tools that declare no `reads`. `execute.records` stores '[]' for such a core tool, so a
     result naming a record would escape the replay recheck (authorization.md §5). A tool whose result
-    names none says so with `reads=lambda args, result: []`; an untrusted source's result is external text."""
-    return {s.name for s in specs if s.reads is None and not s.remote and not s.untrusted_source}
+    names none, untrusted sources included, says so with `reads=lambda args, result: []`."""
+    return {s.name for s in specs if s.reads is None and not s.remote}
 
 
 def test_the_reads_guard_catches_a_tool_that_names_nothing():
-    assert unclassified([read(reads=lambda args, result: []), read(name="core_web", untrusted_source=True)]) == set()
-    assert unclassified([read(), read(name="core_new_read", reads=lambda args, result: [])]) == {"core_read"}
+    assert unclassified([read(reads=lambda args, result: []), read(name="core_remote", **REMOTE)]) == set()
+    assert unclassified([read(), read(name="core_web", untrusted_source=True)]) == {"core_read", "core_web"}
 
 
 def test_every_live_tool_names_the_records_it_returns(app):
@@ -175,7 +175,7 @@ def test_every_live_tool_names_the_records_it_returns(app):
     }
     for module in walked:
         assert {t.name for t in module.get_tools()} <= names, module.__name__
-    on_disk = {f"{package_for(f.parent)}.tools" for d in (CORE_DIR, db.APPS_DIR) for f in d.glob("*/tools.py")}
+    on_disk = {f"{package_for(f.parent)}.tools" for d in (CORE_DIR, db.APPS_DIR) for f in d.rglob("tools.py")}
     assert {m.__name__ for m in walked} == on_disk
     assert unclassified(specs) == set()
 

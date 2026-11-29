@@ -102,6 +102,7 @@ def get_tools() -> list[ToolSpec]:
             enabled=human,
             untrusted_source=True,
             mcp_exposed=False,
+            reads=lambda args, result: [],  # GitHub issue titles, no record
         ),
         ToolSpec(
             name=FILE,

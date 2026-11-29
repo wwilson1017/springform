@@ -157,8 +157,8 @@ per-dict `match` names; `spec.linked` names a dict's `entity_type`/`entity_id` (
 Todos, CRM, contacts and the example app recognise their rows by shape; `core_read_result` names
 what its source names. A tool whose result names no record says so with `reads=lambda args, result: []`.
 `test_every_live_tool_names_the_records_it_returns` walks the registry `registry.install` builds (and checks
-every `tools.py` under `backend/core/*/` and the apps folder was discovered), and fails for any local tool
-that is not an `untrusted_source` and declares no `reads`.
+every `tools.py` under `backend/core/` and the apps folder was discovered), and fails for any local tool,
+an `untrusted_source` included, that declares no `reads`.
 `history.READERS` takes a `can_read(user, conn, id)` for a kind of row that is not a registered
 entity (Todos projects and areas), applied after the owning app's roles, as for its entities.
 
