@@ -18,6 +18,11 @@ Conventions:
 
 ## [Unreleased]
 
+### Changed
+
+- The app contract test now reports the app file and core module for imports outside the published
+  list. Forks see this failure when an app adds a new internal import.
+
 ## [0.4.1] - 2026-11-27
 
 A fork whose apps fill Whisk's prompt budget passes CI again.

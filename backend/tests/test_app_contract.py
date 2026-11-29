@@ -3,6 +3,7 @@ falsified against fixtures/bad_app, which breaks each rule once."""
 
 import ast
 import importlib
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -71,6 +72,75 @@ def _cross_app_imports(app_dir: Path, slug: str) -> list[str]:
                 ):
                     found.append(f"{rel.as_posix()}: imports {name}; other apps are reachable only through <app>.api")
     return found
+
+
+REPO_ROOT = registry.CORE_DIR.parents[1]
+
+# Apps may import these modules plus every backend.core.<pkg>.api (docs/agents/apps-and-contracts.md).
+CORE_FOR_APPS = frozenset(
+    {
+        "backend.core.agent.spec",
+        "backend.core.auth.deps",
+        "backend.core.clock",
+        "backend.core.db",
+        "backend.core.entities",
+        "backend.core.errors",
+        "backend.core.localtime",
+        "backend.core.pagination",
+        "backend.core.reports.registry",
+        "backend.core.responses",
+        "backend.core.scheduler",
+        "backend.core.settings",
+    }
+)
+
+# Today's internals. The list only shrinks: new pairs fail the app contract and gone pairs
+# fail test_core_import_exceptions_are_current.
+CORE_IMPORT_EXCEPTIONS = frozenset(
+    {
+        ("crm/meta.py", "backend.core.registry"),
+        ("crm/smart_import.py", "backend.core.agent.llm"),
+        ("crm/touch_count.py", "backend.core.agent.llm"),
+        ("crm/touch_count.py", "backend.core.agent.providers"),
+        ("example/tests/test_example.py", "backend.core.agent.registry"),
+        ("todos/tools.py", "backend.core.agent.history"),
+    }
+)
+
+
+def _core_imports(app_dir: Path) -> set[tuple[str, str]]:
+    found = set()
+    for path in app_dir.rglob("*.py"):
+        rel = path.relative_to(app_dir)
+        package = ".".join(("backend", "apps", app_dir.name, *rel.parent.parts))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                try:
+                    module = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+                except ImportError:  # Relative import beyond the top-level package.
+                    continue
+                if module != "backend" and module != "backend.core" and not module.startswith("backend.core."):
+                    continue
+                names = []
+                for alias in node.names:
+                    child = REPO_ROOT.joinpath(*module.split("."), alias.name)
+                    if child.with_suffix(".py").is_file() or child.is_dir():
+                        names.append(f"{module}.{alias.name}")
+                    else:
+                        names.append(module)
+            else:
+                continue
+            for name in names:
+                if name == "backend.core" or name.startswith("backend.core."):
+                    found.add((f"{app_dir.name}/{rel.as_posix()}", name))
+    return found
+
+
+def _core_allowed(module: str) -> bool:
+    parts = module.split(".")
+    return module in CORE_FOR_APPS or (len(parts) == 4 and parts[:2] == ["backend", "core"] and parts[3] == "api")
 
 
 def contract_problems(app_dir: Path, tmp_path: Path) -> list[str]:
@@ -191,12 +261,27 @@ def contract_problems(app_dir: Path, tmp_path: Path) -> list[str]:
             if not hasattr(mods.get("api"), fn):
                 p.append(f"publishes {name!r} but api.py has no {fn}")
     p += _cross_app_imports(app_dir, slug)
+    for rel, module in sorted(_core_imports(app_dir) - CORE_IMPORT_EXCEPTIONS):
+        if not _core_allowed(module):
+            p.append(
+                f"{rel}: imports {module}; apps may import from core only CORE_FOR_APPS "
+                "and backend.core.<pkg>.api (test_app_contract.py)"
+            )
     return p
 
 
 @pytest.mark.parametrize("app_dir", INSTALLED, ids=[d.name for d in INSTALLED])
 def test_installed_app_meets_the_contract(app_dir, tmp_path):
     assert contract_problems(app_dir, tmp_path) == []
+
+
+def test_core_import_exceptions_are_current():
+    imports = {pair for app_dir in INSTALLED for pair in _core_imports(app_dir)}
+    assert imports, "found no core imports in installed apps"
+    # simplification: forks can drop an app or an internal import but cannot edit this list.
+    if not (REPO_ROOT / "FORK.md").exists():
+        gone = CORE_IMPORT_EXCEPTIONS - imports
+        assert not gone, f"delete these gone core import exceptions: {sorted(gone)}"
 
 
 def test_bad_app_breaks_every_rule(tmp_path):
@@ -233,6 +318,7 @@ def test_bad_app_breaks_every_rule(tmp_path):
         r"setting 'color' must be named bad_app\.<key>",
         r"publishes 'get_thing' but api\.py has no get_thing_in",
         r"service\.py: imports backend\.apps\.example\.service",
+        r"service\.py: imports backend\.core\.agent\.history",
         r"fields\.py: field 'tier' on 'core\.person' must be keyed bad_app_<name>",
         r"fields\.py: field 'bad_app_size': entity type 'example\.widget' is not a core entity",
         r"fields\.py: field 'bad_app_size': type must be one of",
@@ -301,6 +387,40 @@ def test_cross_app_import_forms(tmp_path):
         )
         assert _cross_app_imports(app_dir, "shop") == [f"{path.relative_to(app_dir).as_posix()}: {message}"], source
         path.write_text("", encoding="utf-8")
+
+
+def test_core_import_forms(tmp_path):
+    app_dir = tmp_path / "shop"
+    app_dir.mkdir()
+    runtime = app_dir / "service.py"
+
+    def disallowed(source: str) -> set[tuple[str, str]]:
+        runtime.write_text(source, encoding="utf-8")
+        return {(rel, module) for rel, module in _core_imports(app_dir) if not _core_allowed(module)}
+
+    assert not disallowed(
+        """from backend.core import db, clock
+from backend.core.errors import NotFound
+from backend.core.timeline import api
+import backend.core.contacts.api
+from backend.core.agent.spec import ToolSpec
+from backend.core.fields.api import FieldSpec
+from .. import x
+"""
+    )
+    for source, module in [
+        ("from backend.core.agent import history", "backend.core.agent.history"),
+        ("import backend.core.agent.llm", "backend.core.agent.llm"),
+        ("from backend.core import registry", "backend.core.registry"),
+        ("from backend.core.agent.history import READERS", "backend.core.agent.history"),
+        ("from backend.core import db, registry", "backend.core.registry"),
+        ("from backend import core", "backend.core"),
+        ("import backend.core.timeline.service", "backend.core.timeline.service"),
+        ("import backend.core.contacts.api.internal", "backend.core.contacts.api.internal"),
+        ("from backend.core.contacts.api.internal import fn", "backend.core.contacts.api.internal"),
+        ("from ...core.agent import history", "backend.core.agent.history"),
+    ]:
+        assert disallowed(source) == {("shop/service.py", module)}, source
 
 
 def _manifest(**overrides) -> dict:

@@ -79,6 +79,7 @@ The current fixture manifest (`backend/apps/example/app.json`):
 
 1. Another app (or core) may import an app only through `backend.apps.<x>.api`, in any form: `from backend.apps.<x> import api` (with or without `as`), `import backend.apps.<x>.api`, or `from backend.apps.<x>.api import …`. One exception: files under an app's `tests/` may also import another app's `seed` to set up data (`seed.sample(conn)`); runtime code may not. The contract test parses each app's Python with `ast` and flags any other `backend.apps.<other>` import, and any relative import that leaves the app package (`from .. import api` in `tests/test_x.py` stays inside it).
 2. Every published function has `fn(...)` and `fn_in(conn, ...)` forms (`database-and-transactions.md` §3).
+3. Apps may import the core modules listed in `CORE_FOR_APPS` in `backend/tests/test_app_contract.py` and any published `backend.core.<pkg>.api` module. The contract test checks every app Python file, including tests. `CORE_IMPORT_EXCEPTIONS` records existing internal imports by app file and core module. New pairs fail in every install. Upstream, removing an internal import also requires deleting its exception. Forks may drop the import or the whole app without editing the list.
 
 Published APIs the plan fixes so far:
 
