@@ -45,7 +45,7 @@ const isFork = Object.keys(import.meta.glob('../../../../FORK.md')).length > 0;
  */
 function nonAppImports(file: string, source: string): string[] {
   const specs = [
-    ...source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*(?:\/\*[\s\S]*?\*\/\s*)*)?)(['"`])([^'"`]+)\1/g),
+    ...source.matchAll(/(?:\bfrom|\bimport\s*\(?)\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)\s*)*(['"`])([^'"`]+)\1/g),
   ].map((m) => m[2]);
   for (const call of source.matchAll(/import\.meta\.glob\b[^(]*\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|`[^`]*`)/g)) {
     specs.push(...[...call[1].matchAll(/['"`]!?([^'"`]+)['"`]/g)].map((m) => m[1]));
@@ -89,10 +89,10 @@ describe('apps import only the published core modules', () => {
             `${file}: imports ${m}; apps may import outside src/apps only CORE_FOR_APPS (src/core/apps/appImports.test.ts)`,
         ),
     );
-    expect(
-      imported.some(([, mods]) => mods.length > 0),
-      'found no core imports in installed apps',
-    ).toBe(true);
+    // A fork's apps may import nothing from core; upstream's always do.
+    expect(isFork || imported.some(([, mods]) => mods.length > 0), 'found no core imports in installed apps').toBe(
+      true,
+    );
     expect(violations).toEqual([]);
   });
 
@@ -114,6 +114,9 @@ describe('apps import only the published core modules', () => {
           "import '../../../core/theme/extra.css';",
           "const P = lazy(() => import('../../../core/pages/Guide'));",
           "const R = () => import(/* @vite-ignore */ '../../../core/pages/Jobs');",
+          "const S = () =>\n  import(\n    // preload\n    '../../../core/pages/Backups'\n  );",
+          "import /* side effect */ '../../../core/theme/base';",
+          "export { e } from /* published */ '../../../shared/icons';",
           'const Q = () => import(`../../../core/records/Timeline.tsx`);',
           "import { c } from '/src/core/shell/Layout';",
           "import { d } from '../../../testing';",
@@ -127,6 +130,9 @@ describe('apps import only the published core modules', () => {
         'core/theme/extra.css',
         'core/pages/Guide',
         'core/pages/Jobs',
+        'core/pages/Backups',
+        'core/theme/base',
+        'shared/icons',
         'core/records/Timeline',
         'core/shell/Layout',
         'testing',
