@@ -7,7 +7,7 @@ request labeled **`ready-to-ship`**. Workers never merge. A separate **ship lane
 
 > The loop's engine lives in the maintainer's user-level agent skills, not in this repo. This
 > document and `scripts/seed-labels.sh` are the repo-side wiring the loop expects. Forks made with
-> `scripts/new-fork.sh` get the same labels and branch protection.
+> `scripts/new-fork.sh` get the same labels, and the branch protection under "Repo prerequisites".
 
 ## Conventions
 

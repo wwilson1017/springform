@@ -110,7 +110,7 @@ only when a core rule changes.
   must not) and an assertion that it reached the real code.
 - CI (`.github/workflows/ci.yml`, one file for upstream and forks) runs **Backend**, **Frontend**
   (incl. the `types.gen.ts` diff), **Browser smoke** (`scripts/e2e.sh`), **Secret scan**, **Image
-  test** and **Fork scope** (a no-op without `FORK.md`). Upstream requires all six; a fork's set is in `docs/AUTO_ISSUES.md`.
+  test** and **Fork scope** (a no-op without `FORK.md`). The required ones, upstream and in a fork, are listed in `docs/AUTO_ISSUES.md`.
 - Gitleaks scans full history. For a verified false positive add its exact fingerprint to
   `.gitleaksignore` with a reason; never a path-keyed allowlist.
 - Workflows trigger on `pull_request`, never `pull_request_target`; third-party actions are
