@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, ConfigDict, ValidationError, create_model
+from pydantic import BaseModel, ValidationError, create_model
 
 from backend.core import db as core_db, entities, registry
 from backend.core.auth.deps import require_roles
@@ -557,9 +557,7 @@ def test_renamed_schema_check_names_both_models():
     router.get("/a", response_model=model("backend.core.thing.router", "ThingOut", "a"))(lambda: None)
     router.get("/b", response_model=model("backend.apps.widgets.models", "ThingOut", "b"))(lambda: None)
     router.get("/c", response_model=model("backend.apps.widgets.models", "WidgetOut", "c"))(lambda: None)
-    router.get("/d", response_model=create_model("Fancy", __config__=ConfigDict(title="Custom"), c=(int, ...)))(
-        lambda: None
-    )
+    router.get("/d", response_model=create_model("Fancy", __config__={"title": "Custom"}, c=(int, ...)))(lambda: None)
     api = FastAPI()
     api.include_router(router)
     both, hint = "backend.apps.widgets.models and backend.core.thing.router", "schema names are global, so rename one"
