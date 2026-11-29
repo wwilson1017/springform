@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError, create_model
+from starlette.routing import BaseRoute
 
 from backend.core import db as core_db, entities, registry
 from backend.core.auth.deps import require_roles
@@ -320,6 +322,9 @@ def _manifest(**overrides) -> dict:
     [
         ({"slug": "Widgets", "path": "/Widgets"}, "pattern"),
         ({"slug": "auth", "path": "/auth"}, "reserved"),
+        ({"slug": "docs", "path": "/docs"}, "reserved"),
+        ({"slug": "redoc", "path": "/redoc"}, "reserved"),
+        ({"slug": "token", "path": "/token"}, "reserved"),
         ({"slug": "people", "path": "/people"}, "reserved"),
         ({"slug": "core_tools", "path": "/core_tools"}, "core_"),
         ({"path": "/other"}, "path must be '/widgets'"),
@@ -346,6 +351,34 @@ def test_core_migrations_reference_only_core(tmp_path):
     for o in _schema(tmp_path / "core", []):
         assert o["name"].startswith("core_") or o["name"] == "_migrations_applied" or _SQLITE_INTERNAL.match(o["name"])
         assert all(t.startswith("core_") for t in o["fks"]), o["name"]
+
+
+def unreserved_routes(routes: list[BaseRoute]) -> set[str]:
+    conflicts = set()
+    for route in iter_route_contexts(routes):
+        path = route.path
+        # The MCP router's /link alias matches only a 43-character token, leaving app pages reachable.
+        if path is None or path == "/link/{token:linktoken}":
+            continue
+        segment = path.lstrip("/").partition("/")[0]
+        if segment != "api" and re.fullmatch(registry.SLUG_PATTERN, segment) and segment not in registry.RESERVED_SLUGS:
+            conflicts.add(path)
+    return conflicts
+
+
+def test_unreserved_routes_checks_hidden_routes_in_included_routers():
+    router = APIRouter()
+    router.add_api_route("/apiary", lambda: None, include_in_schema=False)
+    router.add_api_route("/docs", lambda: None)
+    app = FastAPI(openapi_url=None)
+    app.include_router(router)
+    assert unreserved_routes(app.routes) == {"/apiary"}
+
+
+def test_core_routes_reserve_their_first_segment(app):
+    paths = {route.path for route in iter_route_contexts(app.routes)}
+    assert {"/docs", "/redoc", "/openapi.json", "/up", "/register"} <= paths
+    assert unreserved_routes(app.routes) == set()
 
 
 # The only /api routes that answer without a session; every other one, core and app, must 401.
@@ -501,3 +534,69 @@ def test_model_name_check_catches_what_openapi_renames():
     names = set(api.openapi()["components"]["schemas"])
     assert {"backend__apps__alpha__models__Badge", "backend__apps__beta__models__Badge"} <= names
     assert "Badge" not in names
+
+
+def renamed_schemas(schema: dict) -> list[str]:
+    """Schema names are global across core, apps and forks. When two differing models share a class
+    name, FastAPI renames them `backend__<module>__<Class>`, or `<Class>-Input`/`-Output` when one is
+    only read and the other only returned (as it does for one model that reads and returns different
+    shapes). Either way the generated type under the plain name disappears, so both fail."""
+    renamed: dict[str, list[str]] = {}
+    for name in schema.get("components", {}).get("schemas", {}):
+        if name.startswith("backend__"):
+            renamed.setdefault(name.rpartition("__")[2], []).append(name)
+        elif m := re.fullmatch(r"(.+)-(Input|Output)", name):
+            renamed.setdefault(m[1], []).append(name)
+
+    def modules(cls: str, names: list[str]) -> list[str]:
+        # simplification: Input/Output modules come from BaseModel subclasses, so a dataclass is
+        # missed; upgrade path: record the classes behind each ref in FastAPI's schema generator.
+        found = {n.removeprefix("backend__").rpartition("__")[0].replace("__", ".") for n in names if "__" in n}
+        found = {f"backend.{m}" for m in found}
+        todo: list[type] = [BaseModel]
+        while todo:
+            for sub in todo.pop().__subclasses__():
+                todo.append(sub)
+                if sub.__name__ == cls and sub.__module__.startswith("backend."):
+                    found.add(sub.__module__)
+        return sorted(found)
+
+    return [
+        f"model {cls!r} became {' and '.join(sorted(names))}: two models share the name, or one reads and"
+        f" returns different shapes (defined in {' and '.join(modules(cls, names)) or 'unknown modules'});"
+        " schema names are global, so rename one"
+        for cls, names in sorted(renamed.items())
+    ]
+
+
+def test_no_two_api_models_share_a_name(app):
+    schema = app.openapi()
+    assert len(schema["components"]["schemas"]) > 100, "the check missed the live app's models"
+    assert renamed_schemas(schema) == []
+
+
+def test_renamed_schema_check_names_both_models():
+    def model(module: str, name: str, field: str) -> type[BaseModel]:
+        fields: dict[str, Any] = {field: (int, ...)}
+        return create_model(name, __module__=module, **fields)
+
+    def read(body):
+        pass
+
+    read.__annotations__ = {"body": model("backend.apps.widgets.models", "ThingIn", "b"), "return": None}
+    router = APIRouter()
+    router.post("/in")(read)
+    router.get("/out", response_model=model("backend.core.thing.router", "ThingIn", "a"))(lambda: None)
+    router.get("/a", response_model=model("backend.core.thing.router", "ThingOut", "a"))(lambda: None)
+    router.get("/b", response_model=model("backend.apps.widgets.models", "ThingOut", "b"))(lambda: None)
+    router.get("/c", response_model=model("backend.apps.widgets.models", "WidgetOut", "c"))(lambda: None)
+    router.get("/d", response_model=create_model("Fancy", __config__={"title": "Custom"}, c=(int, ...)))(lambda: None)
+    api = FastAPI()
+    api.include_router(router)
+    both, hint = "backend.apps.widgets.models and backend.core.thing.router", "schema names are global, so rename one"
+    why = "two models share the name, or one reads and returns different shapes"
+    assert renamed_schemas(api.openapi()) == [
+        f"model 'ThingIn' became ThingIn-Input and ThingIn-Output: {why} (defined in {both}); {hint}",
+        "model 'ThingOut' became backend__apps__widgets__models__ThingOut and backend__core__thing__router__ThingOut:"
+        f" {why} (defined in {both}); {hint}",
+    ]

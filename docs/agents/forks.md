@@ -24,7 +24,7 @@ scripts/new-fork.sh <name> --org O [--dry-run]
 4. Write `FORK.md` with `upstream: <pin>` and `upstream-repo: <url>` lines. `fork-allow.txt` comes from upstream, where it already exists.
 5. `gh repo create O/<name> --private --source … --remote origin --push` creates the repo, adds `origin` and pushes in one step.
 6. `scripts/seed-labels.sh --repo …` (including one `app:<slug>` label per manifest), then `gh repo set-default` to the fork in the clone, because `gh` would otherwise resolve to the public upstream (the `upstream` remote) for `gh pr create` and the no-argument `seed-labels.sh`.
-7. Branch protection on `master` requiring **Backend**, **Frontend**, **Secret scan**, **Fork scope**. A private repo needs a paid GitHub plan for it; the script says so and carries on.
+7. Branch protection on `master` requiring the fork's checks listed under "Repo prerequisites" in `docs/AUTO_ISSUES.md`. A private repo needs a paid GitHub plan for it; the script says so and carries on.
 8. Wait for the first CI run on `master` to go **green**: a fresh fork must pass its own checks before it is handed over. (The workflow registers a few seconds after the push, so the lookup retries for up to 150 s.)
 
 `--dry-run` prints each mutating command prefixed with `+`, including the `FORK.md` text and the CI wait, and runs only the read-only `git ls-remote` that finds the pin.
@@ -39,7 +39,7 @@ scripts/update-from-upstream.sh vX.Y.Z
 2. Merge the tag on a branch.
 3. Bump the tag in `FORK.md`.
 4. Regenerate types (`scripts/gen-types.sh`).
-5. Run the suite.
+5. Commit, then run `scripts/check.sh` (CI's Fork scope, Backend and Frontend checks).
 6. Open a PR labelled `no-auto-merge`, whose body asks for a merge commit.
 
 An upstream-update PR passes the scope check because it moves the tag in the same PR.

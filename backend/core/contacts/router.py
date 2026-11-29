@@ -51,7 +51,7 @@ class OrganizationFields(_Common):
     industry: str | None = None
 
 
-class MergeIn(Body):
+class ContactMergeIn(Body):
     target_id: int
     source_id: int
 
@@ -68,7 +68,7 @@ class LinkIn(LinkKey):
     ended_on: date | None = None
 
 
-class LinkPatch(LinkKey):
+class ContactLinkPatch(LinkKey):
     new_role: str | None = None
     is_primary: bool | None = None
     started_on: date | None = None
@@ -159,7 +159,7 @@ def _record_routes(kind: str, path: str, fields_model: type[Body], detail: type[
         return service.find_duplicates(user, kind)
 
     @router.post(f"/{path}/merge", name=f"merge_{path}", response_model=detail)
-    def merge(body: MergeIn, user: User = Depends(current_user)) -> dict:
+    def merge(body: ContactMergeIn, user: User = Depends(current_user)) -> dict:
         return service.merge(kind, body.target_id, body.source_id, user)
 
     @router.post(f"/{path}", name=f"create_{kind}", response_model=detail)
@@ -215,7 +215,7 @@ def create_link(body: LinkIn, user: User = Depends(current_user)) -> dict:
 
 
 @router.patch("/links", response_model=models.ContactLink)
-def update_link(body: LinkPatch, user: User = Depends(current_user)) -> dict:
+def update_link(body: ContactLinkPatch, user: User = Depends(current_user)) -> dict:
     fields = body.model_dump(exclude_unset=True, exclude={"person_id", "organization_id", "role"})
     return service.update_link(user, body.person_id, body.organization_id, body.role, **fields)
 
