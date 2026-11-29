@@ -57,7 +57,7 @@ def get_tools() -> list[ToolSpec]:
             },
             writes=False,
             handler=_search,
-            reads=lambda args, result: [],  # install-shared facts and context files, no record
+            reads=lambda args, result: [],  # facts and context files are not records (admin-only files: agent.md §3.9)
         ),
         ToolSpec(
             name="core_memory_remember",
@@ -83,7 +83,7 @@ def get_tools() -> list[ToolSpec]:
             input_schema={"type": "object", "properties": {"filename": {"type": "string"}}, "required": ["filename"]},
             writes=False,
             handler=_read_file,
-            reads=lambda args, result: [],  # a context file, no record
+            reads=lambda args, result: [],  # a context file is not a record (admin-only files: agent.md §3.9)
         ),
         ToolSpec(
             name="core_context_file_write",
