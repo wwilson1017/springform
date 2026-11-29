@@ -27,7 +27,7 @@ The fixtures and guards live in a pytest plugin, `backend/testing/fixtures.py`, 
 ### Vitest (`frontend/vitest.config.ts`)
 
 1. A **non-UTC `TZ` pin**, so date code that assumes UTC fails.
-2. Guards: apps contract, bootSplit, contrast, grep guards.
+2. Guards: apps contract, core boundary (`src/core` and `src/shared` never import `src/apps/<slug>/` outside the registry's discovery globs), bootSplit, contrast, grep guards.
 3. Fail closed: `passWithNoTests: false`, `allowOnly: false` and `expect.requireAssertions`, so an empty run or an assertion-free test is red.
 
 ### Playwright
@@ -39,6 +39,7 @@ Runs against a seeded `PREVIEW_MODE=1` build with the FakeProvider and the Googl
 ### Platform and database
 
 - Contract guard passes for `example`/`crm`/`todos` and fails `bad_app`.
+- Core boundary (`test_core_boundary.py`): no module under `backend/core` imports `backend.apps` (relative imports resolved; only `registry.py` imports by name), and no SQL in core Python or core `.sql` names, where SQL takes a table, an object an installed app's migrations create. Each guard flags a made-up tree first.
 - Migrations apply in order (core before apps), checksums enforced, a failing fixture leaves no partial DDL.
 - Fresh apply.
 - Upgrade from the previous tag + a private fixture app applies cleanly, on both a fresh and an upgraded database, with a fixture whose historical migration references a deprecated core column.
