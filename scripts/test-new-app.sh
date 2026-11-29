@@ -30,6 +30,8 @@ cp -p "$types" "$tmp/types.gen.ts"
 
 if message=$(scripts/new-app.sh reports "Reports" 2>&1); then
   echo "new-app.sh accepted the reserved slug 'reports'" >&2
+  # new-app.sh refuses an existing app folder, so these are the ones it just wrote.
+  rm -rf backend/apps/reports frontend/src/apps/reports
   exit 1
 fi
 [[ $message == "slug 'reports' is reserved" ]]
