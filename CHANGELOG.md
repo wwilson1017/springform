@@ -35,6 +35,7 @@ Conventions:
   with an app under one of these slugs no longer starts (`slug '<name>' is reserved`), and there is
   no supported way to rename an installed app: check your app slugs before upgrading, and open an
   issue upstream if one matches.
+- The CRM activity list refuses a page size above 200 with a clear error, instead of accepting up to 500 and quietly returning 200.
 
 ## [0.4.1] - 2026-11-27
 
