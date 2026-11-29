@@ -7,11 +7,10 @@ import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, get_args
+from typing import Any
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
-from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError, create_model
 
@@ -504,75 +503,57 @@ def test_model_name_check_catches_what_openapi_renames():
     assert "Badge" not in names
 
 
-def route_model_names(api: FastAPI) -> dict[str, set[str]]:
-    """Every Pydantic model a route reads or returns, nested ones included: class name -> the
-    `module.qualname`s defining it. Schema names are global, so two differing classes with one name
-    get renamed (`backend__<module>__<Class>`, or `<Class>-Input`/`-Output` when one is only read
-    and the other only returned)."""
-    seen: set[type] = set()
+def renamed_schemas(schema: dict) -> list[str]:
+    """Schema names are global across core, apps and forks. When two differing models share a class
+    name, FastAPI renames them (`backend__<module>__<Class>`, or `<Class>-Input`/`-Output` when one
+    is only read and the other only returned), so a schema whose name is not its title failed."""
+    renamed: dict[str, list[str]] = {}
+    for name, body in schema.get("components", {}).get("schemas", {}).items():
+        if body.get("title", name) != name:
+            renamed.setdefault(body["title"], []).append(name)
 
-    def walk(t: Any) -> None:
-        if isinstance(t, type) and issubclass(t, BaseModel):
-            if t not in seen:
-                seen.add(t)
-                for f in t.model_fields.values():
-                    walk(f.annotation)
-        else:
-            for arg in get_args(t):
-                walk(arg)
+    def modules(cls: str) -> list[str]:
+        found, todo = set(), [BaseModel]
+        while todo:
+            for sub in todo.pop().__subclasses__():
+                todo.append(sub)
+                if sub.__name__ == cls and sub.__module__.startswith("backend."):
+                    found.add(sub.__module__)
+        return sorted(found)
 
-    for ctx in iter_route_contexts(api.routes):
-        if isinstance(route := ctx.original_route, APIRoute):
-            walk(route.response_model)
-            dependants = [route.dependant]
-            while dependants:
-                d = dependants.pop()
-                dependants += d.dependencies
-                for param in d.body_params:
-                    walk(param.field_info.annotation)
-    names: dict[str, set[str]] = {}
-    for cls in seen:
-        names.setdefault(cls.__name__, set()).add(f"{cls.__module__}.{cls.__qualname__}")
-    return names
-
-
-def model_collisions(names: dict[str, set[str]]) -> list[str]:
     return [
-        f"model {name!r} is defined in {' and '.join(sorted(where))}; schema names are global, so rename one"
-        for name, where in sorted(names.items())
-        if len(where) > 1
+        f"model {cls!r} became {' and '.join(sorted(names))}: two models share the name"
+        f" (defined in {' and '.join(modules(cls)) or 'unknown modules'}); schema names are global, so rename one"
+        for cls, names in sorted(renamed.items())
     ]
 
 
 def test_no_two_api_models_share_a_name(app):
-    names = route_model_names(app)
-    assert {"PasswordResetIn", "Deal"} <= names.keys(), "the walk missed core's or an app's models"
-    assert model_collisions(names) == []
-    assert not [n for n in app.openapi()["components"]["schemas"] if n.startswith("backend__")]
+    schema = app.openapi()
+    assert len(schema["components"]["schemas"]) > 100, "the check missed the live app's models"
+    assert renamed_schemas(schema) == []
 
 
-def test_model_collision_check_names_both_models():
+def test_renamed_schema_check_names_both_models():
     def model(module: str, name: str, field: str) -> type[BaseModel]:
         fields: dict[str, Any] = {field: (int, ...)}
         return create_model(name, __module__=module, **fields)
 
-    core_out = model("backend.core.thing.router", "MergeIn", "a")
-    app_in = model("backend.apps.widgets.models", "MergeIn", "b")
-    nested_fields: dict[str, Any] = {"items": (list[app_in], ...)}
-    nested = create_model("WidgetIn", __module__="backend.apps.widgets.models", **nested_fields)
-
     def read(body):
         pass
 
-    read.__annotations__ = {"body": nested, "return": None}
+    read.__annotations__ = {"body": model("backend.apps.widgets.models", "ThingIn", "b"), "return": None}
     router = APIRouter()
     router.post("/in")(read)
-    router.get("/out", response_model=core_out)(lambda: None)
+    router.get("/out", response_model=model("backend.core.thing.router", "ThingIn", "a"))(lambda: None)
+    router.get("/a", response_model=model("backend.core.thing.router", "ThingOut", "a"))(lambda: None)
+    router.get("/b", response_model=model("backend.apps.widgets.models", "ThingOut", "b"))(lambda: None)
+    router.get("/c", response_model=model("backend.apps.widgets.models", "WidgetOut", "c"))(lambda: None)
     api = FastAPI()
     api.include_router(router)
-    # Read-only vs returned-only: FastAPI says MergeIn-Input/-Output, no backend__ name.
-    assert {"MergeIn-Input", "MergeIn-Output"} <= set(api.openapi()["components"]["schemas"])
-    assert model_collisions(route_model_names(api)) == [
-        "model 'MergeIn' is defined in backend.apps.widgets.models.MergeIn and backend.core.thing.router.MergeIn; "
-        "schema names are global, so rename one"
+    both, hint = "backend.apps.widgets.models and backend.core.thing.router", "schema names are global, so rename one"
+    assert renamed_schemas(api.openapi()) == [
+        f"model 'ThingIn' became ThingIn-Input and ThingIn-Output: two models share the name (defined in {both}); {hint}",
+        "model 'ThingOut' became backend__apps__widgets__models__ThingOut and backend__core__thing__router__ThingOut:"
+        f" two models share the name (defined in {both}); {hint}",
     ]
