@@ -66,7 +66,7 @@ from backend.apps.crm.models import (
     WeeklyTouches,
     WonIn,
 )
-from backend.core import db
+from backend.core import db, pagination
 from backend.core.auth.deps import User, current_user, require_admin
 from backend.core.responses import Badge, Deleted
 
@@ -216,7 +216,7 @@ def badge(user: User = Depends(current_user)) -> dict:
 def list_activity(
     deal_id: int | None = None,
     person_id: int | None = None,
-    limit: int = Query(50, ge=1, le=500),
+    limit: int = Query(50, ge=1, le=pagination.MAX_LIMIT),
     user: User = Depends(current_user),
 ) -> list[dict]:
     return activity.list_(user, deal_id=deal_id, person_id=person_id, limit=limit)

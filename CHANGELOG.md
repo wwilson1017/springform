@@ -18,6 +18,10 @@ Conventions:
 
 ## [Unreleased]
 
+### Fixed
+
+- The CRM activity list refuses a page size above 200 with a clear error, instead of accepting up to 500 and quietly returning 200.
+
 ## [0.4.1] - 2026-11-27
 
 A fork whose apps fill Whisk's prompt budget passes CI again.
