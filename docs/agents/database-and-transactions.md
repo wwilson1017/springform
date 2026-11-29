@@ -104,13 +104,14 @@ Ported from CakeCRM `backend/core/postgres.py:181-248`. Runs at **startup only**
 
 | Rule | Value |
 |---|---|
-| Core files | `backend/core/migrations/*.sql`, named `20261020HHMMSS_core_<name>.sql`. |
+| Core files | `backend/core/migrations/*.sql`, named `YYYYMMDDHHMMSS_core_<name>.sql`: a new file carries the real UTC time it was written (`date -u +%Y%m%d%H%M%S`). |
 | App files | `backend/apps/<slug>/migrations/*.sql`, named `YYYYMMDDHHMMSS_<slug>_<name>.sql` (contract test regex `\d{14}_<slug>_`). |
 | Collection | Core files first, then app files. Core always first. |
 | Sort | Within each group, by `(timestamp, path)`. |
-| Stamps | Core migrations are stamped `20261020…`; app migrations `>= 20261101…`. No two core files share a stamp (a test checks it). Two apps may share one (`crm_init` and `example_init` are both `20261101000000`): app files tie-break on path, and apps never reference each other. |
+| Stamps | The first 24 core files carry a made-up date and a hand-picked counter (`20261020000100` to `20261020001020`) and keep those names for ever: every install records them in `_migrations_applied`. Every later core file has a real stamp. App migrations are `>= 20261101…`. No two core files share a stamp (a test checks it). Two apps may share one (`crm_init` and `example_init` are both `20261101000000`): app files tie-break on path, and apps never reference each other. |
 | Core init | `20261020000100_core_init.sql` (settings, change_log, job_runs, apps_state, requests, backups, outbox, file blobs, users incl. the system user, totp, trusted_devices, login_tokens, login_attempts, contacts tables, timeline, files). |
-| Per workstream | Every workstream adds its **own** `20261020…_core_<area>.sql` and **never edits one that has landed**. |
+| Per workstream | Every workstream adds its **own** `<real stamp>_core_<area>.sql`, appends its name to `_CORE_MIGRATIONS` in `backend/tests/test_db.py`, and **never edits, renames or deletes one that has landed**. |
+| Sorts last | A new core file must sort after every core file before it. The runner applies any unrecorded file in name order, so a file that sorted before one an install had already applied would still run there, but after it: that install and a fresh one would apply the two in different orders. `test_core_migrations_match_the_pinned_list` fails a file that is missing from the list, out of order, not a real past UTC stamp, or a landed name renamed or deleted. Two PRs that each add one conflict in that list on purpose; the second re-stamps so it sorts last. |
 
 ### Applying a file
 

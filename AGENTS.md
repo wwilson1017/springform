@@ -79,6 +79,7 @@ caps each doc's size. Change this file only when a core rule changes.
   `fn_in(conn, ...)` (runs inside the caller's). Sync hooks receive `conn` and do cheap
   bookkeeping only; anything slow or external is an outbox consumer.
 - Migrations are new files, never edits: `backend/core/migrations/YYYYMMDDHHMMSS_core_<name>.sql`
+  (the real UTC time, sorting after every existing core file; append it to the pin in `test_db.py`)
   and `backend/apps/<slug>/migrations/YYYYMMDDHHMMSS_<slug>_<name>.sql` (app stamps
   `>= 20261101000000`). Checksums are recorded; changing an applied file fails startup.
 - Within a major version core never drops or renames a table or column. A column core stops using

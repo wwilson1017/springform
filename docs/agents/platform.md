@@ -62,7 +62,7 @@ springform/
       mcp/         links.py server.py router.py startup.py      (the inbound MCP server, mcp.md §1)
       mcp_servers/ the outbound MCP client: client.py transport.py service.py router.py jobs.py
       memory/      facts.py context_files.py observer.py dreaming.py jobs.py tools.py router.py startup.py
-      migrations/  20261020HHMMSS_core_<name>.sql
+      migrations/  YYYYMMDDHHMMSS_core_<name>.sql   (real UTC stamp, sorts last)
       docs/        core Guide topics (*.md)
     apps/<slug>/
       app.json  router.py  api.py  service.py  models.py  entities.py  hooks.py  reports.py  tools.py  jobs.py  seed.py  settings.py
