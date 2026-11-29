@@ -44,7 +44,9 @@ const isFork = Object.keys(import.meta.glob('../../../../FORK.md')).length > 0;
  * src, e.g. 'apps/crm/pages/Deals.tsx'.
  */
 function nonAppImports(file: string, source: string): string[] {
-  const specs = [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
+  const specs = [
+    ...source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*(?:\/\*[\s\S]*?\*\/\s*)*)?)(['"`])([^'"`]+)\1/g),
+  ].map((m) => m[2]);
   for (const call of source.matchAll(/import\.meta\.glob\b[^(]*\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|`[^`]*`)/g)) {
     specs.push(...[...call[1].matchAll(/['"`]!?([^'"`]+)['"`]/g)].map((m) => m[1]));
   }
@@ -111,6 +113,7 @@ describe('apps import only the published core modules', () => {
           'export { b } from "../../../shared/toast";',
           "import '../../../core/theme/extra.css';",
           "const P = lazy(() => import('../../../core/pages/Guide'));",
+          "const R = () => import(/* @vite-ignore */ '../../../core/pages/Jobs');",
           'const Q = () => import(`../../../core/records/Timeline.tsx`);',
           "import { c } from '/src/core/shell/Layout';",
           "import { d } from '../../../testing';",
@@ -123,6 +126,7 @@ describe('apps import only the published core modules', () => {
         'shared/toast',
         'core/theme/extra.css',
         'core/pages/Guide',
+        'core/pages/Jobs',
         'core/records/Timeline',
         'core/shell/Layout',
         'testing',
