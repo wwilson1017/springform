@@ -25,7 +25,7 @@ const sources = import.meta.glob<string>(
   },
 );
 
-/** Resolve a relative path against `dir` (segments under src); null when it leaves src. */
+/** Resolve a relative path against `dir` (segments under the frontend root); null when it leaves the root. */
 function resolve(dir: string[], spec: string): string[] | null {
   const parts = [...dir];
   for (const seg of spec.split('/')) {
@@ -40,7 +40,7 @@ function resolve(dir: string[], spec: string): string[] | null {
 /** Every import specifier (static, re-export, side-effect, dynamic) and glob pattern in `source`
  * that lands in src/apps/<slug>/. `file` is a path under src, e.g. 'core/shell/Layout.tsx'. */
 function coreAppImports(file: string, source: string): string[] {
-  const dir = file.split('/').slice(0, -1);
+  const dir = ['src', ...file.split('/').slice(0, -1)];
   const specs = [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
   const allowed = DISCOVERY[file] ?? [];
   for (const call of source.matchAll(/import\.meta\.glob\b[^(]*\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*"|`[^`]*`)/g)) {
@@ -48,13 +48,12 @@ function coreAppImports(file: string, source: string): string[] {
     specs.push(...patterns.filter((p) => !allowed.includes(p)));
   }
   return specs.filter((spec) => {
-    // Vite resolves '/src/…' from the frontend root.
-    const parts = spec.startsWith('/src/')
-      ? resolve([], spec.slice(5))
-      : spec.startsWith('.')
-        ? resolve(dir, spec)
-        : null;
-    return parts !== null && parts[0] === 'apps' && parts.length > 1;
+    // Vite resolves '/…' from the frontend root.
+    const parts = spec.startsWith('/') ? resolve([], spec.slice(1)) : spec.startsWith('.') ? resolve(dir, spec) : null;
+    // A wildcard in src's first level ('src/*/crm/…') could match an app folder too.
+    return (
+      parts !== null && parts[0] === 'src' && (parts[1] === 'apps' || /[*?{[]/.test(parts[1] ?? '')) && parts.length > 2
+    );
   });
 }
 
@@ -70,9 +69,11 @@ describe('core never imports an app', () => {
       "const m = () => import('../../apps/crm/index');",
       'const t = () => import(`../../apps/crm/index.tsx`);',
       "import { y } from '/src/apps/crm/api';",
+      "const r = () => import('../../../src/apps/crm/index.tsx');",
       // Split so Vite does not take the string for a real glob call.
       'const g = import.meta' + ".glob('../../apps/*/contributions.ts');",
       'const h = import.meta' + ".glob(['/src/apps/crm/index.tsx']);",
+      'const w = import.meta' + ".glob('../../*/crm/index.tsx');",
     ];
     for (const line of bad) expect(coreAppImports('core/shell/Layout.tsx', line)).toHaveLength(1);
     const clean = [
@@ -83,7 +84,7 @@ describe('core never imports an app', () => {
     ].join('\n');
     expect(coreAppImports('core/shell/Layout.tsx', clean)).toEqual([]);
     // The registry may hold the discovery globs, and no other glob into an app.
-    expect(coreAppImports('core/apps/registry.ts', bad[6])).toEqual([]);
+    expect(coreAppImports('core/apps/registry.ts', bad.find((l) => l.includes('contributions')) ?? '')).toEqual([]);
     const oneApp = 'const c = import.meta' + ".glob('../../apps/crm/index.tsx', { eager: true });";
     expect(coreAppImports('core/apps/registry.ts', oneApp)).toEqual(['../../apps/crm/index.tsx']);
   });
