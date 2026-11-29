@@ -66,7 +66,7 @@ An upstream-update PR passes the scope check because it moves the tag in the sam
 | `pyproject.toml`, `uv.lock`, `frontend/package.json`, `frontend/package-lock.json` | Dependency manifests and lockfiles. |
 | Globs listed in `fork-allow.txt` | Branding, README, and other allow-listed paths, each with a reason. |
 
-`backend/apps/**` and `frontend/src/apps/**` are fork-editable in full, built-in apps included. That is intended: a fork may customise CRM or Todos, and upstream updates to them then merge like any other change.
+`backend/apps/**` and `frontend/src/apps/**` are fork-editable in full, built-in apps included. That is intended: a fork may customise CRM or Todos, and upstream updates to them then merge like any other change. Upstream's tests for CRM and Todos live in `backend/tests/` (`test_crm_*`, `test_todos_*`), stay there and stay upstream-owned: a fork does not edit them. A fork that customises a built-in app adds its own tests in `backend/apps/<slug>/tests/`, which can go upstream together with the improvement they cover. A change that upstream's tests forbid is proposed upstream instead of being made in the fork.
 
 The script reads the first `upstream: <tag-or-sha>` line of `FORK.md`, fetching that tag from `upstream-repo: <url>` when it is not present locally. `fork-allow.txt` holds one git glob per line (`**` crosses directories); `#` starts a comment, and each glob gets a comment line above it saying why. Exit codes: 0 in scope, 1 core changed, 2 `FORK.md` or the pinned tag missing.
 

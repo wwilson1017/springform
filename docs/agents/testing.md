@@ -11,6 +11,8 @@ The fixtures and guards live in a pytest plugin, `backend/testing/fixtures.py`, 
 
 **App tests** go in `backend/apps/<slug>/tests/` (with an `__init__.py`, so two apps can both have a `test_api.py`). `scripts/new-app.sh` scaffolds the folder with a starter test. They get every fixture below, the autouse isolation and the skip/xfail ban with no conftest of their own; a fork never edits `backend/tests/` or `backend/testing/`. Import the app absolutely (`from backend.apps.<slug> import api`): the contract test rejects relative imports that leave the app package. `backend/apps/example/tests/` is the worked example. `PASSWORD` and `make_client` import from `backend.testing.fixtures`.
 
+Upstream's CRM and Todos tests are the exception: they live in `backend/tests/` (`test_crm_*`, `test_todos_*`) and stay upstream-owned, so a fork does not edit them. A fork that customises a built-in app adds its own tests in `backend/apps/<slug>/tests/` (`forks.md` §4); they can go upstream together with the improvement they cover. A change that upstream's tests forbid is proposed upstream, not made in the fork.
+
 
 1. **Real temp SQLite.** `db(tmp_path)` runs all migrations (core, then every app) on a fresh file. No services.
 2. **No FakeConn.** Never fake the connection or the database.
