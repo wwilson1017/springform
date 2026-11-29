@@ -1,7 +1,7 @@
 """`core.agent_nightly` at 02:00: the observer, then dreaming.
 
 Skipped (logged, nothing written) when the `agent.nightly_enabled` setting is off (the
-default), when the engine's `llm` module is absent, or when it has no configured provider.
+default) or when the engine has no configured provider.
 """
 
 from __future__ import annotations
@@ -21,10 +21,7 @@ MAX_TOKENS = 2048  # up to 8 facts of 300 chars, plus headroom: thinking counts 
 def nightly(cancel: threading.Event | None = None) -> dict:
     if not settings.get_setting(ENABLED_SETTING, False):
         return _skipped("disabled")
-    try:
-        from backend.core.agent.llm import NoProviderConfigured, complete
-    except ImportError:
-        return _skipped("no_llm_module")
+    from backend.core.agent.llm import NoProviderConfigured, complete
 
     def light(system: str, prompt: str) -> str:
         try:

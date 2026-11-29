@@ -78,15 +78,12 @@ def test_job_is_registered_nightly(app):
     assert job.at == "02:00" and job.fn is jobs.nightly
 
 
-def test_skips_when_disabled_without_llm_or_without_a_provider(llm, make_user, monkeypatch):
+def test_skips_when_disabled_or_without_a_provider(llm, make_user):
     cid = conversation(make_user().id, [("user", "Our wholesale price is 30 dollars a cake, every order.")])
     llm.reply = None
     assert jobs.nightly() == {"status": "skipped", "reason": "no_provider"}
     settings.set_setting(jobs.ENABLED_SETTING, False, None)
     assert jobs.nightly() == {"status": "skipped", "reason": "disabled"}
-    settings.set_setting(jobs.ENABLED_SETTING, True, None)
-    monkeypatch.setitem(sys.modules, LLM, None)  # the engine branch is not there
-    assert jobs.nightly() == {"status": "skipped", "reason": "no_llm_module"}
     assert len(llm.calls) == 1 and facts.list_facts() == [] and pending() == {cid: 1}
     assert observer.conversation_tables_exist(core_db.sqlite3.connect(":memory:")) is False
 
