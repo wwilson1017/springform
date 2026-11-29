@@ -28,6 +28,13 @@ cleanup() {
 trap cleanup EXIT
 cp -p "$types" "$tmp/types.gen.ts"
 
+if message=$(scripts/new-app.sh reports "Reports" 2>&1); then
+  echo "new-app.sh accepted the reserved slug 'reports'" >&2
+  exit 1
+fi
+[[ $message == "slug 'reports' is reserved" ]]
+[[ ! -e backend/apps/reports && ! -e frontend/src/apps/reports ]]
+
 scripts/new-app.sh "$SLUG" "Scaffold Check"
 for f in api.py settings.py; do
   [ ! -e "$backend/$f" ] || { echo "new-app.sh wrote $f, which a new app does not need" >&2; exit 1; }

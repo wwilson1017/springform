@@ -18,6 +18,11 @@ Conventions:
 
 ## [Unreleased]
 
+### Fixed
+
+- The app scaffold now rejects every reserved slug, including `reports`. Core also reserves
+  `docs`, `redoc`, `register`, `authorize` and `token` as app slugs and MCP server prefixes.
+
 ## [0.4.1] - 2026-11-27
 
 A fork whose apps fill Whisk's prompt budget passes CI again.
