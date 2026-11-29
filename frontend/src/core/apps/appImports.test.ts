@@ -62,7 +62,7 @@ function nonAppImports(file: string, source: string): string[] {
     }
     ts.forEachChild(node, visit);
   };
-  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
   const found = new Set<string>();
   for (const spec of specs) {
     let parts: string[];
@@ -169,5 +169,12 @@ describe('apps import only the published core modules', () => {
         ].join('\n'),
       ),
     ).toEqual([]);
+  });
+
+  it('the scanner parses a .ts file as TypeScript, not TSX', () => {
+    // As TSX, the generic arrow below would open a JSX element and hide the import after it.
+    const source =
+      "const id = <T,>(x: T) => x;\nconst cast = <string>id('a');\nconst L = () => import('../../core/shell/Layout');";
+    expect(nonAppImports('apps/crm/lazy.ts', source)).toEqual(['core/shell/Layout']);
   });
 });
