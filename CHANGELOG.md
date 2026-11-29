@@ -18,6 +18,12 @@ Conventions:
 
 ## [Unreleased]
 
+### Changed
+
+- `scripts/update-from-upstream.sh` runs `scripts/check.sh` instead of its own shorter list, so a
+  fork's update also checks formatting and types as CI does; `scripts/check.sh` now runs the fork
+  scope check first.
+
 ## [0.4.1] - 2026-11-27
 
 A fork whose apps fill Whisk's prompt budget passes CI again.

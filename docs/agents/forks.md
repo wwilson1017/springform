@@ -39,7 +39,7 @@ scripts/update-from-upstream.sh vX.Y.Z
 2. Merge the tag on a branch.
 3. Bump the tag in `FORK.md`.
 4. Regenerate types (`scripts/gen-types.sh`).
-5. Run the suite.
+5. Commit, then run `scripts/check.sh` (CI's Fork scope, Backend and Frontend checks).
 6. Open a PR labelled `no-auto-merge`, whose body asks for a merge commit.
 
 An upstream-update PR passes the scope check because it moves the tag in the same PR.

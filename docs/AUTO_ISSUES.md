@@ -62,8 +62,12 @@ alone is not a reason to hold a merge.
 Set once by hand (or by `scripts/new-fork.sh` for a fork); a PR cannot set them:
 
 1. **Branch protection on `master`**: require conversation resolution and these exact check
-   names from `.github/workflows/ci.yml`: `Backend`, `Frontend`, `Secret scan`, `Fork scope`.
-   `Image test` runs on every PR too and can be required once it is stable.
+   names from `.github/workflows/ci.yml`. This is the one list; other docs point here.
+   - **Upstream:** `Backend`, `Frontend`, `Browser smoke`, `Secret scan`, `Image test`,
+     `Fork scope`.
+   - **A fork made by `scripts/new-fork.sh`:** `Backend`, `Frontend`, `Secret scan`,
+     `Fork scope`, which the script sets. `Browser smoke` and `Image test` still run on every
+     PR; a fork can add them to its protection by hand.
 2. **Labels**: run `scripts/seed-labels.sh` once, and again after adding an app.
 
 > First-time contributors' fork PRs may need a maintainer to approve the workflow run before
