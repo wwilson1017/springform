@@ -14,7 +14,7 @@ user row. A big tool result gets the same head + tail view the turn it ran showe
 (`result_cap.capped`), and one oversized row is cut for the live context only (storage stays
 whole), re-closing any fence the cut leaves open.
 
-The memory seam, when `backend.core.memory` is installed:
+The engine calls three functions in `backend.core.memory`:
 - `memory.instructions_for(conn, agent_slug)`: the protected files (soul.md, MEMORY.md, admin-
   written through a confirmed tool). They go unfenced into the static half on every turn;
   soul.md is the only soul.
@@ -29,14 +29,9 @@ import json
 import logging
 import re
 
-from backend.core import db, skills
+from backend.core import db, memory as _memory, skills
 from backend.core.agent import agents, delimiters, history, result_cap, uploads
 from backend.core.auth.deps import User
-
-try:
-    from backend.core import memory as _memory
-except ImportError:
-    _memory = None
 
 logger = logging.getLogger(__name__)
 
@@ -185,27 +180,19 @@ def has_untrusted(messages: list[dict]) -> bool:
 
 
 def memory_instructions(agent_slug: str) -> str:
-    """The protected files as unfenced instructions; "" without the seam or when it fails."""
-    fn = getattr(_memory, "instructions_for", None)
-    if fn is None:
-        return ""
+    """Return the protected files as unfenced instructions, or "" on failure."""
     try:
-        return fn(db.get_conn(), agent_slug) or ""
+        return _memory.instructions_for(db.get_conn(), agent_slug) or ""
     except Exception:
         logger.warning("memory.instructions_for failed; turn continues without the soul", exc_info=True)
         return ""
 
 
 def memory_context(user: User, agent_slug: str, query: str | None) -> str:
-    """The memory block for this turn, fenced as untrusted, or "" (no memory package, nothing
-    relevant, or a memory failure: memory never breaks a turn). A turn with no typed text (a
-    continuation) still gets the context files, just no fact search."""
-    fn = getattr(_memory, "context_for", None)
-    if fn is None:
-        return ""
-    split = {"include_protected": False} if hasattr(_memory, "instructions_for") else {}
+    """Return memory fenced as untrusted, or "" when nothing is relevant or the lookup fails.
+    A continuation still gets the context files and skips the fact search."""
     try:
-        text = fn(db.get_conn(), user, agent_slug, query or "", **split)
+        text = _memory.context_for(db.get_conn(), user, agent_slug, query or "", include_protected=False)
     except Exception:
         logger.warning("memory.context_for failed; turn continues without memory", exc_info=True)
         return ""
@@ -213,13 +200,10 @@ def memory_context(user: User, agent_slug: str, query: str | None) -> str:
 
 
 def after_turn(conversation_id: int) -> None:
-    """`memory.after_turn(conn, conversation_id)` inside its own transaction, when present."""
-    fn = getattr(_memory, "after_turn", None)
-    if fn is None:
-        return
+    """Mark the conversation for the nightly observer inside its own transaction."""
     try:
         with db.transaction() as conn:
-            fn(conn, conversation_id)
+            _memory.after_turn(conn, conversation_id)
     except Exception:
         logger.warning("memory.after_turn failed", exc_info=True)
 
