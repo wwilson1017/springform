@@ -20,6 +20,9 @@ Conventions:
 
 ### Changed
 
+- A backend test now fails when two API models share a class name anywhere (core, built-in apps
+  or a fork's apps), naming both modules. Six such models were renamed, so the generated types
+  carry no `backend__…` names. Routes and fields are unchanged.
 - `scripts/update-from-upstream.sh` runs `scripts/check.sh` instead of its own shorter list, so a
   fork's update also checks formatting and types as CI does; `scripts/check.sh` now runs the fork
   scope check first.

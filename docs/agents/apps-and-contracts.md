@@ -215,7 +215,7 @@ Falsifiable against `backend/tests/fixtures/bad_app` (the test must fail it). It
 21. `HOOKS` names only known hooks.
 22. `DEFAULTS` keys are `<slug>.<key>`.
 23. Every `publishes` name exists in `api.py` as both `name` and `name_in` (the registry also checks this at boot).
-24. No two apps define Pydantic models with the same class name (§3 rule 5); the failure names the model and both apps. Core's models are not checked (the CRM's `MergeIn` and `ResetIn` already share names with core's), so don't reuse a core model's class name either.
+24. No two apps define Pydantic models with the same class name (§3 rule 5); the failure names the model and both apps. Separately, `test_no_two_api_models_share_a_name` reads the live OpenAPI document, core's models included, and fails on any schema whose name is not its title: FastAPI's rename (`backend__<module>__<Class>`, or `<Class>-Input`/`-Output`) when two models share a class name. The failure names the model and both modules, so an app reusing a core model's name fails in its own PR.
 25. `FIELDS` is a list of valid `FieldSpec`s keyed `<slug>_<name>` on a core or own entity type, with no key twice per entity type (the registry also checks at boot).
 
 ### Vitest twin
