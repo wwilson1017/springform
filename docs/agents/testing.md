@@ -21,13 +21,13 @@ The fixtures and guards live in a pytest plugin, `backend/testing/fixtures.py`, 
 7. Providers: a **FakeProvider** stands in for LLM providers; nothing calls a real model. **`model_requests`** records every FakeProvider call of the test, in order, as `{system, messages, tools}`.
 8. HTTP to external services is mocked (Google token endpoint) or served locally: inbound MCP runs through `httpx2.ASGITransport`, and the outbound client talks to `backend/tests/fixtures/mcp_stub.py`, a two-tool `MCPServer` on a loopback port (with `MCP_ALLOW_PRIVATE=1`); `with mcp_stub.serve() as (url, calls):` stops it when the block ends. `fixtures/gtd_stub.py` stands in for a GTD suite (device connect, `/api/config`, the MCP stub as the agent link) the same way; tests never call a real suite.
 9. The contract test runs against every app in `backend/apps/` and against `backend/tests/fixtures/bad_app`, which it must fail.
-10. **Typed routes**: `test_routes_are_typed.py` fails when a `/api/core/*`, `/api/agent/*` or `/api/health` route answers without a response model, unless its `UNTYPED` allow-list names the route with a reason (streams, downloads and a few bodies not typed yet). `test_response_models.py` pins each typed route's keys in `fixtures/response_shapes.json`.
+10. **Typed routes**: `test_routes_are_typed.py` fails when a `/api/core/*`, `/api/agent/*` or `/api/health` route answers without a response model, unless its `UNTYPED` allow-list names the route with a reason (streams, downloads and a few bodies not typed yet). `test_response_models.py` pins each typed route's keys in `fixtures/response_shapes.json`, and fails when a typed route with a body has no pinned shape, unless its `UNPINNED` allow-list names the route with a reason; a stale entry fails too.
 11. **No thread left running**: the test database is closed in one place, `_isolate`'s teardown, after waiting up to 5 s (`THREAD_GRACE`) for the threads the test started; a thread still alive then stops the run with the test id and the thread names rather than close the database under it (a connection closed while another thread steps it crashes SQLite, #52). Best effort: it compares one snapshot from the test's start, and parked AnyIO worker threads are exempt. `test_conftest_guards.py` self-tests it.
 
 ### Vitest (`frontend/vitest.config.ts`)
 
 1. A **non-UTC `TZ` pin**, so date code that assumes UTC fails.
-2. Guards: apps contract, bootSplit, contrast, grep guards.
+2. Guards: apps contract, core boundary (`src/core` and `src/shared` never import `src/apps/<slug>/` outside the registry's discovery globs), bootSplit, contrast, grep guards.
 3. Fail closed: `passWithNoTests: false`, `allowOnly: false` and `expect.requireAssertions`, so an empty run or an assertion-free test is red.
 
 ### Playwright
@@ -39,6 +39,7 @@ Runs against a seeded `PREVIEW_MODE=1` build with the FakeProvider and the Googl
 ### Platform and database
 
 - Contract guard passes for `example`/`crm`/`todos` and fails `bad_app`.
+- Core boundary (`test_core_boundary.py`): no module under `backend/core` imports `backend.apps` (relative imports resolved; only `registry.py` imports by name), and no SQL in core Python or core `.sql` names, where SQL takes a table, an object an installed app's migrations create. Each guard flags a made-up tree first.
 - Migrations apply in order (core before apps), checksums enforced, a failing fixture leaves no partial DDL.
 - Fresh apply.
 - Upgrade from the previous tag + a private fixture app applies cleanly, on both a fresh and an upgraded database, with a fixture whose historical migration references a deprecated core column.

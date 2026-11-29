@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError, create_model
+from starlette.routing import BaseRoute
 
 from backend.core import db as core_db, entities, registry
 from backend.core.auth.deps import require_roles
@@ -320,6 +322,9 @@ def _manifest(**overrides) -> dict:
     [
         ({"slug": "Widgets", "path": "/Widgets"}, "pattern"),
         ({"slug": "auth", "path": "/auth"}, "reserved"),
+        ({"slug": "docs", "path": "/docs"}, "reserved"),
+        ({"slug": "redoc", "path": "/redoc"}, "reserved"),
+        ({"slug": "token", "path": "/token"}, "reserved"),
         ({"slug": "people", "path": "/people"}, "reserved"),
         ({"slug": "core_tools", "path": "/core_tools"}, "core_"),
         ({"path": "/other"}, "path must be '/widgets'"),
@@ -346,6 +351,34 @@ def test_core_migrations_reference_only_core(tmp_path):
     for o in _schema(tmp_path / "core", []):
         assert o["name"].startswith("core_") or o["name"] == "_migrations_applied" or _SQLITE_INTERNAL.match(o["name"])
         assert all(t.startswith("core_") for t in o["fks"]), o["name"]
+
+
+def unreserved_routes(routes: list[BaseRoute]) -> set[str]:
+    conflicts = set()
+    for route in iter_route_contexts(routes):
+        path = route.path
+        # The MCP router's /link alias matches only a 43-character token, leaving app pages reachable.
+        if path is None or path == "/link/{token:linktoken}":
+            continue
+        segment = path.lstrip("/").partition("/")[0]
+        if segment != "api" and re.fullmatch(registry.SLUG_PATTERN, segment) and segment not in registry.RESERVED_SLUGS:
+            conflicts.add(path)
+    return conflicts
+
+
+def test_unreserved_routes_checks_hidden_routes_in_included_routers():
+    router = APIRouter()
+    router.add_api_route("/apiary", lambda: None, include_in_schema=False)
+    router.add_api_route("/docs", lambda: None)
+    app = FastAPI(openapi_url=None)
+    app.include_router(router)
+    assert unreserved_routes(app.routes) == {"/apiary"}
+
+
+def test_core_routes_reserve_their_first_segment(app):
+    paths = {route.path for route in iter_route_contexts(app.routes)}
+    assert {"/docs", "/redoc", "/openapi.json", "/up", "/register"} <= paths
+    assert unreserved_routes(app.routes) == set()
 
 
 # The only /api routes that answer without a session; every other one, core and app, must 401.
