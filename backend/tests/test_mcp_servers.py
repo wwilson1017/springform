@@ -298,6 +298,7 @@ def test_routes_are_admin_only_and_validate(admin, login_as, stub, allow_private
         {"name": "x", "url": url, "prefix": "s"},
         {"name": "x", "url": url, "prefix": "todos"},  # an installed app's slug
         {"name": "x", "url": url, "prefix": "core"},
+        {"name": "x", "url": url, "prefix": "docs"},
         {"name": "x", "url": "ftp://example.com/mcp", "prefix": "stub"},
         {"name": "x", "url": "https://user:pw@example.com/mcp", "prefix": "stub"},
         {"name": "", "url": url, "prefix": "stub"},

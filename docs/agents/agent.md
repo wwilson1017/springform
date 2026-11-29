@@ -71,8 +71,10 @@ replay recheck (§5) can check it again. `execute.run_tool` stores it as `record
 test flags it. `reads` raising also stores `[["", 0]]` and never fails the run. `spec.records_in(result, match)` walks a result and collects what a
 per-dict `match` names; `spec.linked` names a dict's `entity_type`/`entity_id` (notes, reminders).
 Todos, CRM, contacts and the example app recognise their rows by shape; `core_read_result` names
-what its source names. `test_every_shipped_tool_names_the_records_it_returns` fails for a shipped
-local tool that declares no `reads` and is not on its short list of tools that name no record.
+what its source names. A tool whose result names no record says so with `reads=lambda args, result: []`.
+`test_every_live_tool_names_the_records_it_returns` walks the registry `registry.install` builds (and checks
+every contribution-level `tools.py`, `backend/core/<pkg>/` and `<apps>/<app>/`, was discovered), and fails for any local tool,
+an `untrusted_source` included, that declares no `reads`.
 `history.READERS` takes a `can_read(user, conn, id)` for a kind of row that is not a registered
 entity (Todos projects and areas), applied after the owning app's roles, as for its entities.
 
