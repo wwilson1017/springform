@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -60,7 +61,7 @@ def test_migrations_order_core_first_then_timestamp(tmp_path):
     names = [f.name for f in core_db.migration_files([b, a])]
     core = _core_migration_names()
     assert names[: len(core)] == core  # every core migration first, in stamp order
-    assert all(n.startswith("20261020") and "_core_" in n for n in core)
+    assert all("_core_" in n for n in core)  # the stamps themselves: test_core_migrations_match_the_pinned_list
     assert names[len(core) :] == [
         "20261101000000_aaa_init.sql",
         "20261101000000_bbb_init.sql",
@@ -70,6 +71,92 @@ def test_migrations_order_core_first_then_timestamp(tmp_path):
 
 def _core_migration_names() -> list[str]:
     return sorted(p.name for p in core_db.CORE_MIGRATIONS.glob("*.sql"))
+
+
+# Every install records these names in _migrations_applied, so they are never renamed or deleted.
+# They predate real stamps: all carry the made-up date 20261020 and a hand-picked counter.
+_LEGACY_CORE_MIGRATIONS: tuple[str, ...] = (
+    "20261020000100_core_init.sql",
+    "20261020000200_core_files.sql",
+    "20261020000300_core_contacts.sql",
+    "20261020000310_core_fields_views.sql",
+    "20261020000320_core_notify.sql",
+    "20261020000500_core_agent.sql",
+    "20261020000510_core_agent_memory.sql",
+    "20261020000520_core_mcp_links.sql",
+    "20261020000530_core_mcp_servers.sql",
+    "20261020000540_core_mcp_client.sql",
+    "20261020000600_core_sheets.sql",
+    "20261020000810_core_agent_turns.sql",
+    "20261020000890_core_agent_usage.sql",
+    "20261020000900_core_agent_tool_run_records.sql",
+    "20261020000910_core_agent_approval_rules.sql",
+    "20261020000920_core_agent_uploads.sql",
+    "20261020000960_core_agent_intents.sql",
+    "20261020000970_core_agent_checkins.sql",
+    "20261020000975_core_agent_change_lists.sql",
+    "20261020000985_core_agent_skills.sql",
+    "20261020000990_core_gtd_connect.sql",
+    "20261020001000_core_users_self_signup.sql",
+    "20261020001010_core_field_owners.sql",
+    "20261020001020_core_apps_folder.sql",
+)
+# A new core migration is stamped with the real UTC time it was written (`date -u +%Y%m%d%H%M%S`)
+# and appended here. Two PRs that each add one conflict here on purpose: the second re-stamps.
+_CORE_MIGRATIONS = _LEGACY_CORE_MIGRATIONS + ()
+
+
+def _core_migration_problems(on_disk: list[str], pinned: tuple[str, ...], now: datetime) -> list[str]:
+    """Why the core migrations on disk break the pin; empty when they don't.
+
+    The runner applies any unrecorded core file in name order, so a new file that sorts before one an
+    install has already applied would run in a different order on that install than on a fresh one.
+    """
+    problems = [f"{n} was renamed or deleted; landed core migrations never change" for n in pinned if n not in on_disk]
+    last = max((n[:14] for n in pinned), default="")
+    for n in on_disk:
+        if n not in pinned:
+            fix = "re-stamp it with `date -u +%Y%m%d%H%M%S`, then append it" if n[:14] <= last else "append it"
+            problems.append(f"{n} is not in _CORE_MIGRATIONS in test_db.py; {fix}")
+    previous = _LEGACY_CORE_MIGRATIONS[-1][:14]
+    for n in pinned[len(_LEGACY_CORE_MIGRATIONS) :]:
+        try:
+            stamp = datetime.strptime(n[:14], "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+        except ValueError:
+            stamp = None
+        if not re.fullmatch(r"\d{14}_core_[a-z0-9_]+\.sql", n) or stamp is None or stamp > now:
+            problems.append(f"{n} needs a real UTC stamp, YYYYMMDDHHMMSS_core_<name>.sql")
+        elif n[:14] <= previous:
+            problems.append(f"{n} sorts before {previous}; re-stamp it with the current UTC time so it sorts last")
+        previous = max(previous, n[:14])
+    return problems
+
+
+def test_core_migrations_match_the_pinned_list():
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+    legacy = list(_LEGACY_CORE_MIGRATIONS)
+    ok = (*legacy, "20261128093000_core_new.sql")
+    assert _core_migration_problems(sorted(ok), ok, now) == []
+    early = (*legacy, "20261020001015_core_new.sql")
+    assert "re-stamp" in _core_migration_problems(sorted(early), early, now)[0]
+    out_of_order = (*legacy, "20261128093000_core_b.sql", "20261127093000_core_a.sql")
+    assert "re-stamp" in _core_migration_problems(sorted(out_of_order), out_of_order, now)[0]
+    for bad in ("20261399000000_core_new.sql", "20271128093000_core_new.sql", "2026112809300_core_new.sql"):
+        assert "real UTC stamp" in _core_migration_problems(sorted((*legacy, bad)), (*legacy, bad), now)[0]
+    renamed = [n.replace("core_init", "core_start") for n in legacy]
+    assert "renamed or deleted" in _core_migration_problems(renamed, _LEGACY_CORE_MIGRATIONS, now)[0]
+    assert "renamed or deleted" in _core_migration_problems(legacy[1:], _LEGACY_CORE_MIGRATIONS, now)[0]
+    assert "append it" in _core_migration_problems(sorted(ok), _LEGACY_CORE_MIGRATIONS, now)[0]
+    assert "re-stamp" not in _core_migration_problems(sorted(ok), _LEGACY_CORE_MIGRATIONS, now)[0]
+    assert "re-stamp" in _core_migration_problems(sorted(early), _LEGACY_CORE_MIGRATIONS, now)[0]
+
+    # The legacy list is closed: a new name goes after it, never into it.
+    assert len(_LEGACY_CORE_MIGRATIONS) == 24 and _LEGACY_CORE_MIGRATIONS[-1] == "20261020001020_core_apps_folder.sql"
+    assert all(n.startswith("20261020") for n in _LEGACY_CORE_MIGRATIONS)
+    names = _core_migration_names()
+    assert "20261020000100_core_init.sql" in names  # reached the real files
+    assert _core_migration_problems(names, _CORE_MIGRATIONS, datetime.now(UTC)) == []
+    assert names == list(_CORE_MIGRATIONS)  # sorted on disk is the pinned order
 
 
 def _shared_stamps(names: list[str]) -> list[str]:
