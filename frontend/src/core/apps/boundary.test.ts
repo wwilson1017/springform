@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 /** The discovery globs, exactly, by the file (a path under src) that may hold them. */
 const DISCOVERY: Record<string, string[]> = {
+  'core/api/handTyped.test.ts': ['/src/**/*.{ts,tsx}', '/src/**/*.test.{ts,tsx}'],
   'core/apps/registry.ts': ['../../apps/*/contributions.ts', '../../apps/*/index.tsx'],
   'core/apps/contract.test.ts': ['../../apps/*/contributions.ts', '../../apps/*/index.tsx', '../../apps/**/*.{ts,tsx}'],
   'core/apps/appImports.test.ts': ['../../apps/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],

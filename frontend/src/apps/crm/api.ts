@@ -2,7 +2,7 @@
  * The CRM's API at /api/crm. Response shapes come from the generated OpenAPI types (the router
  * declares a response model on every route); request bodies are the same models' inputs.
  */
-import { del, fetchJson, patchJson, postJson, putJson, upload } from '../../core/api/client';
+import { apiUrl, del, fetchJson, patchJson, postJson, putJson, upload } from '../../core/api/client';
 import type { components } from '../../core/api/types.gen';
 
 type S = components['schemas'];
@@ -52,7 +52,7 @@ export const boardUrl = (includeArchived: boolean) =>
   `${BASE}/deals${qs({ include_archived: includeArchived || undefined, limit_per_stage: 200 })}`;
 export const searchUrl = (q: string, includeArchived: boolean) =>
   `${BASE}/deals/search${qs({ q, include_archived: includeArchived || undefined, limit: 100 })}`;
-export const dealUrl = (id: number | string) => `${BASE}/deals/${id}`;
+export const dealUrl = (id: number | string) => apiUrl('/api/crm/deals/{deal_id}', { deal_id: id });
 export const recordDealsUrl = (entityType: string, id: number) =>
   `${BASE}/${entityType === 'core.organization' ? 'organizations' : 'people'}/${id}/deals`;
 

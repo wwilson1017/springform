@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, del, fetchJson, postJson } from './client';
+import { ApiError, apiUrl, del, fetchJson, postJson } from './client';
 
 function stub(status: number, body?: unknown, pathname = '/example') {
   const assign = vi.fn();
@@ -14,9 +14,9 @@ afterEach(() => vi.unstubAllGlobals());
 describe('client', () => {
   it('sends the session cookie and parses JSON', async () => {
     const { fetchMock } = stub(200, { id: 1 });
-    expect(await postJson('/api/example/widgets', { name: 'a' })).toEqual({ id: 1 });
+    expect(await postJson('/api/core/mcp/links', { name: 'a' })).toEqual({ id: 1 });
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/example/widgets',
+      '/api/core/mcp/links',
       expect.objectContaining({
         credentials: 'same-origin',
         method: 'POST',
@@ -28,7 +28,7 @@ describe('client', () => {
   it('redirects a 401 to /login and never settles', async () => {
     const { assign } = stub(401, { detail: 'not_signed_in' });
     const settled = vi.fn();
-    fetchJson('/api/example/widgets').then(settled, settled);
+    fetchJson('/api/core/mcp/links').then(settled, settled);
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/login'));
     await new Promise((r) => setTimeout(r, 10));
     expect(settled).not.toHaveBeenCalled();
@@ -54,6 +54,6 @@ describe('client', () => {
     const bare = await fetchJson<never>('/api/x').catch((e: ApiError) => e);
     expect(bare.detail).toBe('');
     stub(204);
-    expect(await del('/api/core/files/1')).toBeUndefined();
+    expect(await del(apiUrl('/api/core/files/{file_id}', { file_id: 1 }))).toBeUndefined();
   });
 });

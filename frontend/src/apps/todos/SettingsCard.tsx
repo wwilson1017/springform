@@ -4,8 +4,7 @@ import { useJson } from '../../core/api/useJson';
 import { useAuth } from '../../core/auth/AuthContext';
 import { LoadError } from '../../shared/LoadError';
 import { toast } from '../../shared/toast';
-import { API } from './api';
-import type { TodoFilters, Visibility } from './types';
+import type { Visibility } from './types';
 
 const KEY = 'todos.default_visibility';
 
@@ -18,7 +17,7 @@ const LABEL: Record<Visibility, string> = {
  *  Everyone reads it (from /filters, since members cannot read settings); admins change it. */
 export default function TodosSettingsCard() {
   const { isAdmin } = useAuth();
-  const { data, error, reload, setData } = useJson<TodoFilters>(`${API}/filters`);
+  const { data, error, reload, setData } = useJson('/api/todos/filters');
   const [busy, setBusy] = useState(false);
 
   if (error) return <LoadError label="Couldn't load the Todos settings" onRetry={reload} compact />;

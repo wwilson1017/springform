@@ -2,11 +2,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { formatDate } from '../../shared/formatDate';
 import { LoadError } from '../../shared/LoadError';
 import { toast } from '../../shared/toast';
-import { ApiError, postJson } from '../api/client';
+import { ApiError, apiUrl, postJson } from '../api/client';
 import { useJson } from '../api/useJson';
 import { formatSeconds } from './format';
 import { Chip, inputClass, Page, quietButtonClass } from './Page';
-import type { DeadOutboxRow, JobInfo, JobRun, RunStatus } from './types';
+import type { RunStatus } from './types';
 
 const TONE: Record<RunStatus, 'green' | 'red' | 'amber' | 'plain'> = {
   ok: 'green',
@@ -36,14 +36,15 @@ function toastRefusal(name: string, e: unknown) {
 }
 
 export function JobsPage() {
-  const { data: jobs, error: jobsError, reload: reloadJobs } = useJson<JobInfo[]>('/api/core/jobs');
+  const { data: jobs, error: jobsError, reload: reloadJobs } = useJson('/api/core/jobs');
   const [runsJob, setRunsJob] = useState('');
   const [runsLimit, setRunsLimit] = useState(20);
-  const runsQuery = new URLSearchParams(
-    runsJob ? { job: runsJob, limit: String(runsLimit) } : { limit: String(runsLimit) },
-  );
-  const { data: runs, error: runsError, reload: reloadRuns } = useJson<JobRun[]>(`/api/core/jobs/runs?${runsQuery}`);
-  const dead = useJson<DeadOutboxRow[]>('/api/core/jobs/outbox/dead?limit=50');
+  const {
+    data: runs,
+    error: runsError,
+    reload: reloadRuns,
+  } = useJson(apiUrl('/api/core/jobs/runs', { job: runsJob, limit: runsLimit }));
+  const dead = useJson(apiUrl('/api/core/jobs/outbox/dead', { limit: 50 }));
   const [starting, setStarting] = useState<string | null>(null);
 
   // While anything is in flight, re-read every few seconds so its finish shows without a reload.
@@ -60,7 +61,7 @@ export function JobsPage() {
   async function runNow(name: string) {
     setStarting(name);
     try {
-      await postJson(`/api/core/jobs/${encodeURIComponent(name)}/run`);
+      await postJson(apiUrl('/api/core/jobs/{name}/run', { name }));
       toast.success(`Started ${name}.`);
       // The run row appears once the scheduler picks the job up.
       setTimeout(() => {
