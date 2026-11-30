@@ -44,9 +44,9 @@ Memory search is FTS5 only; there is no vector table.
 4. Extracted facts carry provenance: `source_conversation_id` and date. The observer writes them as the system principal (`author_user_id = 0`) tagged `observed`, so the member is traceable only through the conversation id.
 5. **An admin sees that provenance metadata and can "delete" the fact; nobody but its user can read the conversation itself.** Deleting a fact ends its validity (`invalid_from`, `invalidated_by`); the row and its text stay, and an admin's history search still finds it.
 6. **Memory writes keep secrets out and say so.** A fact or context-file write turns passwords, API keys, private keys and Luhn-valid card numbers into `[removed: <kind>]` (`redact.py`, the observer's facts included) and lists what went in `removed`. A fact with the same words as a current one is not saved again (`duplicate: true`, the held fact returned). Results report size against the cap: a fact against its 1,000 characters, a context-file write as `memory_size`, the context files loaded every turn against `agent.context_budget_chars`. Whisk's whole-file rewrite (`core_context_file_write`) is refused when it drops over a quarter of the file's entries (non-blank, non-heading lines) unless `drop_entries` is true; an admin's own edit in the editor is not gated.
-7. Context files are admin-edited. `is_protected` files (soul, MEMORY) are writable **only through a confirmed chat tool by an admin**, never through MCP or jobs. That tool acts on Whisk's files only (`backend/core/memory/tools.py`), so another agent's protected files cannot be written yet.
+7. Context files are admin-edited. `is_protected` files (soul, MEMORY) are writable **only through a confirmed chat tool by an admin**, never through MCP or jobs. That tool acts on Whisk's files only (`backend/core/memory/tools.py`), so another agent's protected files cannot be written yet. A stored `core_context_file_read` or `core_memory_search` result carrying a protected file is shown again only while its user is an admin (§5, “Replay recheck”).
 8. Unattended runs (`source='job'`) run as the **system principal** (`core_users.id=0`, role `system`, member-level reads only, no private records, cannot authenticate) and may only call tools that are `writes=False`, not `always_confirm`, not remote, and not `untrusted_source`. **Enforced in `registry.for_source`, not by convention.** The nightly job calls the model directly. A check-in (§5, "Check-ins") is the one unattended turn that calls tools: it runs as its **owner**, with `for_user(owner)` ∩ `for_source("job")`, its tool runs are stamped `job` (so `/confirm`, which accepts only `chat` runs, can never approve one), and always-allow rules are never consulted.
-9. The skills review (`core.skills_review`, "Skills" below) reads only conversations that are not `is_private`, not `tainted`, and whose done tool runs each name records the system principal can read; a run that names no record (`records` NULL or `[]`) passes only for `core_memory_remember`, `core_context_file_write`, `core_skill_load` and the three code tools (`review.SHARED_RESULTS`: a fact, file metadata, an approved skill, the install's code), because a search of the user's other conversations, their reminders, a count over what they can see, or a context-file read or memory search that can return admin-only `soul.md` or `MEMORY.md` names nothing the recheck could test. Rows written after the review took its window, and conversations with a turn still running, wait for a later review. It sees user and assistant text and the names of the tools a reply called, never tool arguments or results, and reads eligibility and rows in one snapshot. Its write re-checks every conversation it read and discards the whole reply if any went private, tainted, unreadable or was deleted. Proposals carry `source_conversation_id` only, and none reaches the model until an admin approves it.
+9. The skills review (`core.skills_review`, "Skills" below) reads only conversations that are not `is_private`, not `tainted`, and whose done tool runs each name records the system principal can read; a run that names no record (`records` NULL or `[]`) passes only for `core_memory_remember`, `core_context_file_write`, `core_skill_load` and the three code tools (`review.SHARED_RESULTS`: a fact, file metadata, an approved skill, the install's code), because a conversation search, reminder list or count can carry private information without naming a record. A context-file read or memory search names each protected file it returned as `core.context_file`. The system principal cannot read those files, so the recheck excludes the conversation. With only member-readable results, the `[]` rule excludes it. Rows written after the review took its window, and conversations with a turn still running, wait for a later review. It sees user and assistant text and the names of the tools a reply called, never tool arguments or results, and reads eligibility and rows in one snapshot. Its write re-checks every conversation it read and discards the whole reply if any went private, tainted, unreadable or was deleted. Proposals carry `source_conversation_id` only, and none reaches the model until an admin approves it.
 
 ## 4. Tool contract
 
@@ -76,7 +76,9 @@ what its source names. A tool whose result names no record says so with `reads=l
 every contribution-level `tools.py`, `backend/core/<pkg>/` and `<apps>/<app>/`, was discovered), and fails for any local tool,
 an `untrusted_source` included, that declares no `reads`.
 `history.READERS` takes a `can_read(user, conn, id)` for a kind of row that is not a registered
-entity (Todos projects and areas), applied after the owning app's roles, as for its entities.
+entity. Todos projects and areas first require the owning app's roles, as for its entities. A
+`core.` kind has no app-role step. For `core.context_file`, `context_files.readable` uses the live
+`_can_read` gate for the protected file.
 
 ### `confirm_tier`
 
@@ -197,10 +199,13 @@ A stored result is a copy of the records it names (`records`), so `history.tool_
 `history.get_tool_run` (every reader: assembly, compaction, `core_read_result`, the conversation
 view, a replayed `tool_end` from `GET /turns/{id}/events`) check each one again as the run's user
 (`entities.authorize(read)`, or `history.READERS`). When any fails (made private, deleted, an app
-uninstalled) the whole result is shown as `history.WITHHELD`, `[Result withheld: it names a record
+uninstalled, or a user demoted from admin after reading a protected context file) the whole result is shown as `history.WITHHELD`, `[Result withheld: it names a record
 the user can no longer read. ...]`, and `core_read_result` refuses its handle. The stored row is
 untouched, so access that comes back shows it again. At startup `execute.backfill_records` gives
 each older done chat run its `records` from today's `reads` (`[["", 0]]` when its tool is gone).
+It also rechecks `[]` runs of `core_memory_search`, `core_context_file_read` and `core_read_result`
+pages last and repeated until nothing changes (a page's source, another page included, can have a higher
+id), updating only changed rows.
 Not revisited: the assistant's own replies, call arguments, a compaction gist written earlier,
 memory facts, and the context of a turn already running.
 

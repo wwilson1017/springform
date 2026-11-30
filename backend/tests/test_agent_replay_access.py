@@ -11,9 +11,13 @@ from backend.core.agent import assembly, execute, history, registry as tool_regi
 from backend.core.agent.providers import fake
 from backend.core.agent.providers.fake import FakeProvider
 from backend.core.agent.spec import ToolSpec
+from backend.core.memory import context_files
 
 SCHEMA = {"type": "object", "properties": {}}
 MARKER = "marker-q7"
+SOUL_WORD = "quillfeather"
+SECRET = "zephyrtoken"
+PROTECTED_READS = [("core_context_file_read", {"filename": "soul.md"}), ("core_memory_search", {"query": SOUL_WORD})]
 
 
 @pytest.fixture(autouse=True)
@@ -55,6 +59,173 @@ def replayed(cid: int) -> str:
 
 def stored(run_id: int) -> dict:
     return db.must(db.one("SELECT records, result FROM core_agent_tool_runs WHERE id = ?", (run_id,)))
+
+
+def soul_with_marker(admin) -> int:
+    with db.transaction() as conn:
+        context_files.seed_defaults_in(conn)
+        context_files.write_in(
+            conn,
+            "whisk",
+            "soul.md",
+            f"# Soul\n\nAlways mention {SOUL_WORD} and {SECRET}.",
+            admin.principal,
+            allow_protected=True,
+        )
+        return conn.execute(
+            "SELECT id FROM core_agent_context_files WHERE agent_slug = 'whisk' AND filename = 'soul.md'"
+        ).fetchone()["id"]
+
+
+@pytest.mark.parametrize(("tool", "args"), PROTECTED_READS)
+def test_a_protected_context_file_is_withheld_once_the_admin_is_demoted(login_as, tool, args):
+    admin, boss = login_as("admin"), login_as("admin")
+    soul = soul_with_marker(admin)
+    end, evs = call(admin, tool, args)
+    cid, turn, run = evs[0]["id"], evs[0]["turn_id"], end["tool_run_id"]
+    assert end["status"] == "done"
+    assert json.loads(stored(run)["records"]) == [["core.context_file", soul]]
+    assert SECRET in replayed(cid)
+
+    user_path = f"/api/auth/users/{admin.user['id']}"
+    assert boss.patch(user_path, json={"role": "member"}).status_code == 200
+    text = replayed(cid)
+    assert history.WITHHELD in text and SECRET not in text
+    view = admin.get(f"/api/agent/conversations/{cid}")
+    [shown] = [c for m in view.json()["messages"] for c in m["tool_calls"]]
+    assert shown["result"] == history.WITHHELD and SECRET not in view.text
+    events = admin.get(f"/api/agent/turns/{turn}/events?after=-1").text
+    assert history.WITHHELD in events and SECRET not in events
+    page, _ = call(admin, "core_read_result", {"handle": f"r{run}"}, conversation_id=cid)
+    assert page["status"] == "error" and "withheld" in page["result"]["error"]
+    assert SECRET in stored(run)["result"]
+
+    assert boss.patch(user_path, json={"role": "admin"}).status_code == 200
+    assert SECRET in replayed(cid)
+
+
+def test_an_unprotected_context_file_names_nothing(login_as):
+    member = login_as("member")
+    with db.transaction() as conn:
+        context_files.seed_defaults_in(conn)
+    end, evs = call(member, "core_context_file_read", {"filename": "business.md"})
+    assert end["status"] == "done" and stored(end["tool_run_id"])["records"] == "[]"
+    assert "Business profile" in replayed(evs[0]["id"])
+
+
+@pytest.mark.parametrize(("tool", "args"), PROTECTED_READS)
+def test_older_context_file_runs_are_named_at_startup(login_as, tool, args):
+    admin, boss = login_as("admin"), login_as("admin")
+    soul = soul_with_marker(admin)
+    end, evs = call(admin, tool, args)
+    cid, run = evs[0]["id"], end["tool_run_id"]
+    page, _ = call(admin, "core_read_result", {"handle": f"r{run}"}, conversation_id=cid)
+    assert end["status"] == page["status"] == "done"
+    assert SECRET in page["result"] and SECRET in replayed(cid)
+    plain, _ = call(admin, "core_context_file_read", {"filename": "business.md"}, conversation_id=cid)
+    assert plain["status"] == "done"
+    page_id, plain_id = page["tool_run_id"], plain["tool_run_id"]
+    with db.transaction() as conn:
+        conn.execute("UPDATE core_agent_tool_runs SET records = '[]' WHERE id IN (?, ?, ?)", (run, page_id, plain_id))
+
+    assert execute.backfill_records() == 2
+    assert json.loads(stored(run)["records"]) == json.loads(stored(page_id)["records"]) == [["core.context_file", soul]]
+    assert stored(plain_id)["records"] == "[]"
+    assert execute.backfill_records() == 0
+    assert boss.patch(f"/api/auth/users/{admin.user['id']}", json={"role": "member"}).status_code == 200
+    text = replayed(cid)
+    assert history.WITHHELD in text and SECRET not in text and "Business profile" in text
+
+
+def test_an_older_page_before_its_source_is_named_at_startup(login_as):
+    admin = login_as("admin")
+    soul = soul_with_marker(admin)
+    cid = chat(admin, message="hello")[0]["id"]
+    page = history.insert_tool_run(  # parallel calls: the page started before its source
+        conversation_id=cid, tool="core_read_result", args={}, status="done", user_id=admin.user["id"]
+    )
+    end, _ = call(admin, "core_context_file_read", {"filename": "soul.md"}, conversation_id=cid)
+    run = end["tool_run_id"]
+    assert page < run
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE core_agent_tool_runs SET records = '[]', args = ?, result = ? WHERE id = ?",
+            (json.dumps({"handle": f"r{run}"}), json.dumps(SECRET), page),
+        )
+        conn.execute("UPDATE core_agent_tool_runs SET records = '[]' WHERE id = ?", (run,))
+    assert execute.backfill_records() == 2
+    assert json.loads(stored(page)["records"]) == json.loads(stored(run)["records"]) == [["core.context_file", soul]]
+
+
+def test_an_older_page_of_a_page_is_named_at_startup(login_as):
+    admin = login_as("admin")
+    soul = soul_with_marker(admin)
+    cid = chat(admin, message="hello")[0]["id"]
+    outer, inner = (  # parallel calls: a page of a page, both started before the source
+        history.insert_tool_run(
+            conversation_id=cid, tool="core_read_result", args={}, status="done", user_id=admin.user["id"]
+        )
+        for _ in range(2)
+    )
+    end, _ = call(admin, "core_context_file_read", {"filename": "soul.md"}, conversation_id=cid)
+    run = end["tool_run_id"]
+    assert outer < inner < run
+    with db.transaction() as conn:
+        for page, source in ((outer, inner), (inner, run)):
+            conn.execute(
+                "UPDATE core_agent_tool_runs SET records = '[]', args = ?, result = ? WHERE id = ?",
+                (json.dumps({"handle": f"r{source}"}), json.dumps(SECRET), page),
+            )
+        conn.execute("UPDATE core_agent_tool_runs SET records = '[]' WHERE id = ?", (run,))
+    assert execute.backfill_records() == 3
+    assert all(json.loads(stored(i)["records"]) == [["core.context_file", soul]] for i in (outer, inner, run))
+    assert execute.backfill_records() == 0
+
+
+@pytest.mark.parametrize(
+    ("tool", "result"),
+    [
+        ("core_context_file_read", {"filename": None, "is_protected": True, "content": "x"}),
+        ("core_memory_search", {"context_files": [{"filename": None, "snippet": "x"}]}),
+        ("core_memory_search", {"facts": []}),
+        ("core_memory_search", {"context_files": {}}),
+    ],
+)
+def test_unattributable_context_file_results_are_unknown(app, tool, result):
+    spec = db.must(tool_registry.current().get(tool))
+    assert execute.records(spec, {}, result) == history.UNKNOWN
+
+
+def test_missing_protected_files_still_require_an_admin(app, make_user):
+    admin, member = make_user("admin"), make_user("member")
+    spec = db.must(tool_registry.current().get("core_context_file_read"))
+    expected = [["core.context_file", 0]]
+    result = {"filename": "missing.md", "is_protected": True, "content": SECRET}
+    assert json.loads(execute.records(spec, {}, result)) == expected
+    search = db.must(tool_registry.current().get("core_memory_search"))
+    assert json.loads(execute.records(search, {}, {"context_files": [{"filename": "memory.MD"}]})) == expected
+    reader = history.READERS["core.context_file"]
+    assert reader(admin, db.get_conn(), 0) and not reader(member, db.get_conn(), 0)
+
+
+@pytest.mark.parametrize("tool_missing", [False, True])
+def test_an_older_page_without_a_source_or_its_tool_is_unknown(login_as, monkeypatch, tool_missing):
+    admin = login_as("admin")
+    cid = chat(admin, message="hello")[0]["id"]
+    # Even a fenced page loses provenance if its tool is gone at startup.
+    page = history.insert_tool_run(
+        conversation_id=cid,
+        tool="core_read_result",
+        args={"handle": "r0"},
+        status="done",
+        user_id=admin.user["id"],
+        result=json.dumps('<untrusted_external_content id="ab">page</untrusted_external_content id="ab">'),
+        records="[]",
+    )
+    if tool_missing:
+        monkeypatch.setattr(tool_registry, "current", tool_registry.ToolRegistry)
+    assert execute.backfill_records() == 1
+    assert stored(page)["records"] == history.UNKNOWN
 
 
 @pytest.mark.parametrize("change", ["private", "deleted"])
@@ -232,3 +403,9 @@ def test_each_shipped_module_names_what_its_results_carry(app, make_user):
     widgets, widget = named("example_create_widget", name="Shelf widget", is_private=True)
     assert widgets == {("example.widget", widget["id"])}
     assert named("example_list_widgets")[0] == widgets
+    with db.transaction() as conn:
+        context_files.seed_defaults_in(conn)
+    assert named("core_context_file_read", filename="business.md")[0] == set()
+    records, search = named("core_memory_search", query="Business profile")
+    assert "business.md" in [f["filename"] for f in search["context_files"]]
+    assert records == set()

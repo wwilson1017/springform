@@ -11,6 +11,7 @@ import pytest
 from backend.core import db as core_db, settings, skills
 from backend.core.agent import agents, assembly
 from backend.core.agent.providers import fake
+from backend.core.memory import context_files
 from backend.core.skills import jobs, review
 
 NOW = "2026-11-20T09:00:00Z"
@@ -163,6 +164,17 @@ def test_the_review_never_reads_private_conversations(on, member, make_user, mod
         "soul-marker",
     ):
         assert marker not in prompt
+
+
+def test_a_protected_context_file_read_keeps_its_conversation_out(member, app):
+    with core_db.transaction() as conn:
+        context_files.seed_defaults_in(conn)
+        soul = conn.execute(
+            "SELECT id FROM core_agent_context_files WHERE agent_slug = 'whisk' AND filename = 'soul.md'"
+        ).fetchone()["id"]
+    cid = conversation(member, work("soul"), records=[["core.context_file", soul]], tool="core_context_file_read")
+    with core_db.transaction() as conn:
+        assert not review.eligible_in(conn, cid)
 
 
 def test_a_run_of_unknown_provenance_or_a_readable_record_is_judged_as_the_system_principal(member, make_user):

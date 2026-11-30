@@ -2,6 +2,7 @@
 
 Rules (docs/agents/agent.md §3):
 - Any member may list the files and read the unprotected ones; only admins read protected ones.
+- A stored tool result carrying a protected file names it so replay checks admin access again (§5).
 - Only admins write. `soul.md` and `MEMORY.md` are protected: they change only through the
   confirmed chat tool (`allow_protected=True`), never through the REST editor, MCP or a job.
 - The prompt order is fixed: protected files first (soul.md, then MEMORY.md), then the rest
@@ -27,6 +28,7 @@ from backend.core.memory.redact import blank_secrets, removed_list
 DEFAULT_AGENT = "whisk"
 SOUL, MEMORY = "soul.md", "MEMORY.md"
 PROTECTED = (SOUL, MEMORY)
+KIND = "core.context_file"
 MAX_CHARS = 100_000
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md$")
 _AGENT = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
@@ -123,6 +125,27 @@ def search_in(conn: db.Conn, agent_slug: str, query: str, user: User, limit: int
         (match, _agent(agent_slug), max(1, min(int(limit), 20))),
     )
     return [{"filename": r["filename"], "snippet": r["snippet"]} for r in rows if _can_read(user, r["is_protected"])]
+
+
+def named(agent_slug: str, filenames: list[str], *, is_protected: bool = False) -> list[tuple[str, int]]:
+    """Name the protected files in a tool result. A read also carries its stored protection flag.
+    A protected file with no row gets id 0 so replay still requires an admin."""
+    conn = db.get_conn()
+    out = []
+    for name in dict.fromkeys(normalize_filename(filename) for filename in filenames):
+        row = conn.execute(
+            "SELECT id, is_protected FROM core_agent_context_files WHERE agent_slug = ? AND filename = ?",
+            (agent_slug, name),
+        ).fetchone()
+        if (row and row["is_protected"]) or is_protected or name in PROTECTED:
+            out.append((KIND, row["id"] if row else 0))
+    return out
+
+
+def readable(user: User, conn: db.Conn, file_id: int) -> bool:
+    """Apply the live read gate by row id on replay. A missing row counts as protected."""
+    row = conn.execute("SELECT is_protected FROM core_agent_context_files WHERE id = ?", (file_id,)).fetchone()
+    return _can_read(user, row["is_protected"] if row else True)
 
 
 def prompt_files_in(conn: db.Conn, agent_slug: str) -> list[dict]:

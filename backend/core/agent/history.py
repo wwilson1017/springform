@@ -308,7 +308,7 @@ WITHHELD = (
 )
 UNKNOWN = json.dumps([["", 0]])  # provenance that could not be worked out: no such type, so always withheld
 # can_read(user, conn, id) for kinds of row a tool returns that are not registered entities (Todos
-# projects and areas); every other type goes through entities.authorize.
+# projects and areas, and core.context_file for protected context files). Other types go through entities.authorize.
 READERS: dict[str, Callable[[User, db.Conn, int], bool]] = {}
 
 
@@ -317,12 +317,14 @@ def _can_read(user: User | None, conn: db.Conn, entity_type: str, entity_id: int
         return False
     try:
         if reader := READERS.get(entity_type):
-            from backend.core import registry  # lazy: the app registry imports the agent package
+            app = entity_type.split(".", 1)[0]
+            if app != "core":  # core kinds have no app manifest
+                from backend.core import registry  # lazy: the app registry imports the agent package
 
-            # the owning app's roles first, as registered entities get them (registry._role_scoped);
-            # an app no longer installed raises, so its rows fail closed
-            roles = registry.get_app(entity_type.split(".", 1)[0]).manifest.roles
-            return has_role(user, roles, "read") and bool(reader(user, conn, entity_id))
+                # Apply the owning app's roles first, as for registered entities. A missing app fails closed.
+                if not has_role(user, registry.get_app(app).manifest.roles, "read"):
+                    return False
+            return bool(reader(user, conn, entity_id))
         entities.authorize(user, conn, entity_type, entity_id, "read")
         return True
     except Exception:  # not readable, deleted, or a type no longer installed: fail closed
