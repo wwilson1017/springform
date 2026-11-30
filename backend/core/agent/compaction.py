@@ -36,11 +36,7 @@ from backend.core.agent.aio import in_thread
 from backend.core.agent.assembly import CHARS_PER_TOKEN, DEFAULT_BUDGET_TOKENS, HEAD_ROWS, _truncate
 from backend.core.agent.llm import acomplete
 from backend.core.agent.providers import get_provider
-
-try:  # the memory package is the engine's optional seam (as in assembly.py)
-    from backend.core.memory import jobs as memory_jobs, observer as _observer, tools as memory_tools
-except ImportError:
-    memory_jobs = _observer = memory_tools = None
+from backend.core.memory import jobs as memory_jobs, observer as _observer, tools as memory_tools
 
 logger = logging.getLogger(__name__)
 
@@ -387,8 +383,6 @@ async def _flush(conversation_id: int, before_id: int) -> int:
     """One silent light-tier call offering only `core_memory_remember`, over the user rows the
     observer has not read yet below the boundary; the facts it records go to business memory as
     the observer writes them. Facts written; never raises."""
-    if memory_jobs is None or _observer is None or memory_tools is None:
-        return 0
     try:
         if not await in_thread(settings.get_setting, memory_jobs.ENABLED_SETTING, False):
             return 0  # the nightly memory pass is off: nothing extracts facts on its own

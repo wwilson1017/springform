@@ -1,7 +1,8 @@
 """Whisk's shared business memory: facts, context files, and the nightly observer and dreaming.
 
-The engine (backend/core/agent/) imports the two seam functions lazily:
-- `context_for(conn, user, agent_slug, query)`: the memory block for the system prompt.
+The engine (backend/core/agent/) calls three memory functions:
+- `instructions_for(conn, agent_slug)`: protected context files for the static prompt.
+- `context_for(conn, user, agent_slug, query, include_protected=False)`: facts and other files for the turn.
 - `after_turn(conn, conversation_id)`: marks the conversation for the nightly observer.
 """
 

@@ -340,7 +340,7 @@ def test_memory_seam(login_as, monkeypatch):
     cid = chat(a, message="hello")[0]["id"]
     assert seen == [(True, cid)]
 
-    monkeypatch.setattr(assembly, "_memory", SimpleNamespace(context_for=lambda *a: 1 / 0))
+    monkeypatch.setattr(assembly, "_memory", SimpleNamespace(context_for=lambda *a, **kw: 1 / 0))
     assert assembly.memory_context(a.principal, "whisk", "hot") == ""  # memory never breaks a turn
 
 
