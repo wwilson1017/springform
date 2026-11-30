@@ -125,7 +125,7 @@ A copy of record data (an audit row, a notification, a reminder, an export) is c
 | Todos `/for/{entity_type}/{entity_id}` | `authorize(read)` on the record first, then team todos plus the caller's private ones. |
 | Admin CSV export | Rows the exporting admin cannot `can_read` are left out (`sheets-and-export.md`). |
 | Whisk tools | `targets(args)` records are authorized for `write` inside the approval transaction (`agent.md`). |
-| Whisk tool results | A stored result names the records it copies (`core_agent_tool_runs.records`, from the tool's `reads`). Every later showing (the next turn, compaction, `core_read_result`, the conversation view, a replayed turn event) re-runs `authorize(read)` as the run's user, and a result naming any record that fails is shown as a fixed notice instead (`agent.md` §5, "Replay recheck"). |
+| Whisk tool results | A stored result names the records it copies (`core_agent_tool_runs.records`, from the tool's `reads`). Every later showing (the next turn, compaction, `core_read_result`, the conversation view, a replayed turn event) checks read access as the run's user. Entities use `authorize(read)`. A protected context file is named as `core.context_file` and checked through `history.READERS` with the live admin-only gate. If any check fails, the whole result is shown as a fixed notice (`agent.md` §5, "Replay recheck"). |
 
 ## 6. Reference: `todos.item`
 

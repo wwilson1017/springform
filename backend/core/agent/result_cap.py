@@ -192,7 +192,8 @@ def records_of(handle: str) -> list:
     """The records the run behind `handle` names, which a page of it carries too (its `reads`)."""
     m = _HANDLE_RE.fullmatch((handle or "").strip())
     run = history.get_tool_run(int(m.group(1))) if m else None
-    return json.loads(run["records"] or history.UNKNOWN) if run else []
+    records = run["records"] if run else None
+    return json.loads(records or history.UNKNOWN)
 
 
 def _fold(text: str) -> str:

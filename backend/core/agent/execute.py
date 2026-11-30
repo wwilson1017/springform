@@ -66,15 +66,24 @@ def records(spec: ToolSpec, args: dict, result) -> str:
         return history.UNKNOWN
 
 
+# Before #181 these tools and pages of their results named no protected context files.
+# simplification: revisit their '[]' rows each start; upgrade: a one-time marker.
+REREAD = ("core_memory_search", "core_context_file_read", "core_read_result")
+
+
 def backfill_records() -> int:
     """Give every done chat run stored before `records` existed a deliberate state (startup): what
     the live tool's `reads` names, else history.UNKNOWN, so no older result escapes the recheck.
-    Ascending ids let a `core_read_result` page find its source already filled."""
+    Also recheck the '[]' runs of REREAD. Ascending ids let a page find its source already filled.
+    Write only changed rows and return their count."""
     live = registry.current()
+    changed = 0
     with db.transaction() as conn:
         rows = conn.execute(
-            """SELECT id, tool, args, result FROM core_agent_tool_runs
-                WHERE status = 'done' AND records IS NULL AND conversation_id IS NOT NULL ORDER BY id"""
+            """SELECT id, tool, args, result, records FROM core_agent_tool_runs
+                WHERE status = 'done' AND conversation_id IS NOT NULL
+                  AND (records IS NULL OR (records = '[]' AND tool IN (?, ?, ?))) ORDER BY id""",
+            REREAD,
         ).fetchall()
         for row in rows:
             spec = live.get(row["tool"])
@@ -82,6 +91,8 @@ def backfill_records() -> int:
                 result = json.loads(row["result"] or "null")
                 if spec is not None:
                     named = records(spec, json.loads(row["args"] or "{}"), result)
+                elif row["tool"] in REREAD:
+                    named = history.UNKNOWN  # even a fenced page needs its source's records
                 elif row["tool"] == deferred.FIND_TOOLS:
                     named = "[]"  # loads tool definitions, names no record (not a registry spec)
                 elif isinstance(result, str) and result.startswith(delimiters.UNTRUSTED_EXTERNAL_MARKER):
@@ -90,8 +101,10 @@ def backfill_records() -> int:
                     named = history.UNKNOWN  # its tool is gone, so what it named is unknown
             except ValueError:
                 named = history.UNKNOWN
-            conn.execute("UPDATE core_agent_tool_runs SET records = ? WHERE id = ?", (named, row["id"]))
-    return len(rows)
+            if named != row["records"]:
+                conn.execute("UPDATE core_agent_tool_runs SET records = ? WHERE id = ?", (named, row["id"]))
+                changed += 1
+    return changed
 
 
 def _authorize_targets_in(conn: db.Conn, spec: ToolSpec, user: User, args: dict) -> None:

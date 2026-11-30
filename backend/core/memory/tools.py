@@ -1,12 +1,15 @@
 """Whisk's memory tools. Writes run through `handler_in` inside the approval transaction and
 touch no entity records (`targets` is empty). The context-file write always confirms, is
-admin-only, and is never exposed over MCP; `for_source("job")` drops both writes."""
+admin-only, and is never exposed over MCP; `for_source("job")` drops both writes.
+Context-file reads and memory searches name each protected file their result carries."""
 
 from backend.core import db, memory
+from backend.core.agent import history
 from backend.core.agent.spec import ToolSpec
 from backend.core.memory import context_files, facts
 
 _AGENT = context_files.DEFAULT_AGENT  # simplification: handlers get no agent context, so tools act on Whisk's files
+history.READERS[context_files.KIND] = context_files.readable
 
 
 def _search(user, args: dict) -> dict:
@@ -16,6 +19,13 @@ def _search(user, args: dict) -> dict:
         "facts": [facts.public(f) for f in facts.search_in(conn, query, int(args.get("limit", 10)))],
         "context_files": context_files.search_in(conn, _AGENT, query, user),
     }
+
+
+def _search_reads(args: dict, result: dict) -> list[tuple[str, int]]:
+    files = result["context_files"]
+    if not isinstance(files, list):
+        raise ValueError("Expected a list of context-file search results")
+    return context_files.named(_AGENT, [f["filename"] for f in files])
 
 
 def _remember(conn, user, args: dict) -> dict:
@@ -57,7 +67,7 @@ def get_tools() -> list[ToolSpec]:
             },
             writes=False,
             handler=_search,
-            reads=lambda args, result: [],  # facts and context files are not records (admin-only files: agent.md §3.9)
+            reads=_search_reads,
         ),
         ToolSpec(
             name="core_memory_remember",
@@ -83,7 +93,9 @@ def get_tools() -> list[ToolSpec]:
             input_schema={"type": "object", "properties": {"filename": {"type": "string"}}, "required": ["filename"]},
             writes=False,
             handler=_read_file,
-            reads=lambda args, result: [],  # a context file is not a record (admin-only files: agent.md §3.9)
+            reads=lambda args, result: context_files.named(
+                _AGENT, [result["filename"]], is_protected=bool(result.get("is_protected"))
+            ),
         ),
         ToolSpec(
             name="core_context_file_write",
