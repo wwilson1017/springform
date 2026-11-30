@@ -119,7 +119,8 @@ export function apiUrl<P extends keyof paths>(
   for (const [key, value] of Object.entries(params)) {
     if (!pathKeys.has(key) && value != null && value !== '') query.set(key, String(value));
   }
-  return (query.size ? `${url}?${query}` : url) as ApiUrl<P>;
+  const qs = query.toString(); // not query.size: Safari < 17 lacks it
+  return (qs ? `${url}?${qs}` : url) as ApiUrl<P>;
 }
 
 export function fetchJson<P extends Route<'get'>>(
