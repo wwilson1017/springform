@@ -74,18 +74,23 @@ REREAD = ("core_memory_search", "core_context_file_read", "core_read_result")
 def backfill_records() -> int:
     """Give every done chat run stored before `records` existed a deliberate state (startup): what
     the live tool's `reads` names, else history.UNKNOWN, so no older result escapes the recheck.
-    Also recheck the '[]' runs of REREAD. Ascending ids let a page find its source already filled.
+    Also recheck the '[]' runs of REREAD. Pages (core_read_result) go last, so each finds its source
+    already filled even when the source's id is higher. Rows load one at a time (bodies can be large).
     Write only changed rows and return their count."""
     live = registry.current()
     changed = 0
     with db.transaction() as conn:
-        rows = conn.execute(
-            """SELECT id, tool, args, result, records FROM core_agent_tool_runs
+        ids = conn.execute(
+            """SELECT id FROM core_agent_tool_runs
                 WHERE status = 'done' AND conversation_id IS NOT NULL
-                  AND (records IS NULL OR (records = '[]' AND tool IN (?, ?, ?))) ORDER BY id""",
+                  AND (records IS NULL OR (records = '[]' AND tool IN (?, ?, ?)))
+                ORDER BY tool = 'core_read_result', id""",
             REREAD,
         ).fetchall()
-        for row in rows:
+        for (run_id,) in ids:
+            row = conn.execute(
+                "SELECT id, tool, args, result, records FROM core_agent_tool_runs WHERE id = ?", (run_id,)
+            ).fetchone()
             spec = live.get(row["tool"])
             try:
                 result = json.loads(row["result"] or "null")

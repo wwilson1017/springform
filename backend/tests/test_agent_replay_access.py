@@ -137,6 +137,26 @@ def test_older_context_file_runs_are_named_at_startup(login_as, tool, args):
     assert history.WITHHELD in text and SECRET not in text and "Business profile" in text
 
 
+def test_an_older_page_before_its_source_is_named_at_startup(login_as):
+    admin = login_as("admin")
+    soul = soul_with_marker(admin)
+    cid = chat(admin, message="hello")[0]["id"]
+    page = history.insert_tool_run(  # parallel calls: the page started before its source
+        conversation_id=cid, tool="core_read_result", args={}, status="done", user_id=admin.user["id"]
+    )
+    end, _ = call(admin, "core_context_file_read", {"filename": "soul.md"}, conversation_id=cid)
+    run = end["tool_run_id"]
+    assert page < run
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE core_agent_tool_runs SET records = '[]', args = ?, result = ? WHERE id = ?",
+            (json.dumps({"handle": f"r{run}"}), json.dumps(SECRET), page),
+        )
+        conn.execute("UPDATE core_agent_tool_runs SET records = '[]' WHERE id = ?", (run,))
+    assert execute.backfill_records() == 2
+    assert json.loads(stored(page)["records"]) == json.loads(stored(run)["records"]) == [["core.context_file", soul]]
+
+
 @pytest.mark.parametrize(
     ("tool", "result"),
     [
