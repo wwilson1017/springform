@@ -88,7 +88,7 @@ The script reads the first `upstream: <tag-or-sha>` line of `FORK.md`, fetching 
 
 ## 7. `CHANGELOG.md`
 
-1. keep-a-changelog format.
+1. keep-a-changelog format. Each upstream PR adds its entry as a file in `changelog.d/`, and the release PR folds them in with `scripts/changelog.py X.Y.Z`, so `CHANGELOG.md` at a release tag lists every change and its Unreleased heading is empty.
 2. A **"Schema"** section records schema changes, and marks a column core stops using as **deprecated**. Deprecated columns stay, nullable and unused, until the next major (`database-and-transactions.md` §5).
 3. A major release notes its **baseline** migration and the deprecated columns it drops; apps crossing it re-baseline and raise `requires_core`.
 

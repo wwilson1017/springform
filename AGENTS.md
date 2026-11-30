@@ -133,7 +133,8 @@ caps each doc's size. Change this file only when a core rule changes.
 - Branch from `master`, PR to `master`; never push to `master` directly. Don't merge your own PR:
   label it `ready-to-ship` when it is green (see `docs/AUTO_ISSUES.md`).
 - Plain commit messages. No AI attribution, `Co-Authored-By` trailers or tool-generated footers.
-- A user-visible change adds a line under "Unreleased" in `CHANGELOG.md`.
+- A user-visible change adds its own file in `changelog.d/` (format in `changelog.d/README.md`),
+  never a line in `CHANGELOG.md`; the release PR folds them in with `scripts/changelog.py`.
 - Code lifted from another repo gets a row in `docs/PROVENANCE.md` in the same PR.
 
 ## Review guidelines
