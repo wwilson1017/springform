@@ -14,9 +14,9 @@ afterEach(() => vi.unstubAllGlobals());
 describe('client', () => {
   it('sends the session cookie and parses JSON', async () => {
     const { fetchMock } = stub(200, { id: 1 });
-    expect(await postJson('/api/example/widgets', { name: 'a' })).toEqual({ id: 1 });
+    expect(await postJson('/api/core/mcp/links', { name: 'a' })).toEqual({ id: 1 });
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/example/widgets',
+      '/api/core/mcp/links',
       expect.objectContaining({
         credentials: 'same-origin',
         method: 'POST',
@@ -28,7 +28,7 @@ describe('client', () => {
   it('redirects a 401 to /login and never settles', async () => {
     const { assign } = stub(401, { detail: 'not_signed_in' });
     const settled = vi.fn();
-    fetchJson('/api/example/widgets').then(settled, settled);
+    fetchJson('/api/core/mcp/links').then(settled, settled);
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/login'));
     await new Promise((r) => setTimeout(r, 10));
     expect(settled).not.toHaveBeenCalled();

@@ -86,8 +86,10 @@ type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
 type Json<R> = R extends { content: { 'application/json': infer J } } ? J : never;
 /** The body route P answers method M with: its 200/201/202 JSON, `void` for a 204, `never` when
  * no success is JSON (an image route), which leaves the route to the untyped form. */
-export type Res<P extends keyof paths, M extends Method> = paths[P][M] extends { responses: infer R }
-  ? Json<R[(200 | 201 | 202) & keyof R]> | (204 extends keyof R ? void : never)
+export type Res<P extends keyof paths, M extends Method> = P extends keyof paths // one route at a time
+  ? paths[P][M] extends { responses: infer R }
+    ? Json<R[(200 | 201 | 202) & keyof R]> | (204 extends keyof R ? void : never)
+    : never
   : never;
 /** The routes that answer method M with JSON (or nothing). */
 export type Route<M extends Method> = {

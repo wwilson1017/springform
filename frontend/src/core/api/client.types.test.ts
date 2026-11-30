@@ -20,7 +20,7 @@ import type { paths } from './types.gen';
 import { useJson } from './useJson';
 
 // Typechecked, never called: it would issue requests.
-function useRouteAssertions(name: string, runtimeUrl: string) {
+function useRouteAssertions(name: string, runtimeUrl: string, flag: boolean) {
   // The typed form infers the response from the route.
   const jobs = useJson('/api/core/jobs');
   expectTypeOf(jobs.data?.[0].name).toEqualTypeOf<string | undefined>();
@@ -28,6 +28,11 @@ function useRouteAssertions(name: string, runtimeUrl: string) {
     .resolves.toHaveProperty('started')
     .toEqualTypeOf<boolean>();
   expectTypeOf(del(apiUrl('/api/core/files/{file_id}', { file_id: 1 }))).resolves.toEqualTypeOf<void>();
+  // A URL that is one of two routes answers with either route's body.
+  const either = flag
+    ? apiUrl('/api/core/files/{file_id}', { file_id: 1 })
+    : apiUrl('/api/core/settings/{key}', { key: 'k' });
+  expectTypeOf(del(either)).resolves.toEqualTypeOf<void | Res<'/api/core/settings/{key}', 'delete'>>();
   // A runtime string, or an explicit type argument, takes the untyped form.
   expectTypeOf(fetchJson(runtimeUrl)).resolves.toEqualTypeOf<unknown>();
   expectTypeOf(fetchJson<number>('/unlisted')).resolves.toEqualTypeOf<number>();
