@@ -1,12 +1,15 @@
 """Every core route that answers with a response model, called through the real app as admin and as
 member. Each answers with exactly the key paths it answered with before it had a model:
 `fixtures/response_shapes.json` was recorded from the untyped routes, and a change that reshapes a
-route on purpose updates it. App setting keys and report params are app data, checked against their
+route on purpose re-records it with `RECORD_SHAPES=1 uv run pytest backend/tests/test_response_models.py`
+and reviews the diff (off by default: CI only compares). The file holds one key path per line, and the
+core settings' paths once, under "core settings". App setting keys and report params are app data, checked against their
 declarations rather than pinned. The models forbid extra keys, so a key a service adds without adding
 it to the model answers 500 here instead of silently vanishing from the response."""
 
 import itertools
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,6 +45,8 @@ UNPINNED = {  # "METHOD /path": why exercise() does not call this typed route ye
     "POST /api/core/notifications/{notification_id}/read": "not pinned yet: a gap when this check landed (#172), to pin in a follow-up",
 }
 SETTINGS_ROUTES = ("/api/core/settings", "/api/core/settings/{key}")  # bodies keyed by every setting, app keys included
+CORE_SETTINGS = "core settings"  # the fixture entry holding each core setting's key paths, stated once
+SETTINGS_FIELDS = ("defaults", "values")
 
 
 def pinnable(spec: dict) -> set[str]:
@@ -86,6 +91,55 @@ def shape(body, prefix: str = "") -> list[str]:
         for item in body:
             paths.update(shape(item, prefix.removesuffix(".") + "[]."))
     return sorted(paths)
+
+
+def _is_settings(label: str) -> bool:
+    return label != CORE_SETTINGS and label.split()[1] in SETTINGS_ROUTES
+
+
+def _under(paths: list[str], field: str) -> list[str]:
+    return sorted(p.removeprefix(f"{field}.") for p in paths if p.startswith(f"{field}."))
+
+
+def compact(seen: dict[str, list[str]]) -> dict[str, list[str]]:
+    """For the fixture: a settings route's `defaults.*` and `values.*` paths become
+    `defaults.{core settings}` when they match the one "core settings" list exactly; anything else
+    stays spelled out, so expand(compact(seen)) == seen."""
+    labels = [label for label in seen if _is_settings(label)]
+    if not labels:
+        return dict(seen)
+    core = _under(seen[labels[0]], SETTINGS_FIELDS[0])
+    out = {CORE_SETTINGS: core, **seen}
+    for label in labels:
+        paths = seen[label]
+        for field in SETTINGS_FIELDS:
+            if _under(paths, field) == core:
+                paths = sorted({p for p in paths if not p.startswith(f"{field}.")} | {f"{field}.{{{CORE_SETTINGS}}}"})
+        out[label] = paths
+    return out
+
+
+def expand(stored: dict[str, list[str]]) -> dict[str, list[str]]:
+    """The fixture as full key paths per label: `defaults.{core settings}` spelled out."""
+    core = stored.get(CORE_SETTINGS, [])
+    out = {}
+    for label, paths in stored.items():
+        if label == CORE_SETTINGS:
+            continue
+        full: set[str] = set()
+        for path in paths:
+            field, _, rest = path.partition(".")
+            if rest == f"{{{CORE_SETTINGS}}}":
+                full.update(f"{field}.{p}" for p in core)
+            else:
+                full.add(path)
+        out[label] = sorted(full)
+    return out
+
+
+def dump(stored: dict[str, list[str]]) -> str:
+    """One key path per line, sorted, so two changes to different routes touch different lines."""
+    return json.dumps(stored, indent=1, sort_keys=True) + "\n"
 
 
 class Recorder(dict):
@@ -462,13 +516,16 @@ def test_typed_routes_answer_with_their_recorded_keys(app, login_as, monkeypatch
             for field in ("defaults", "values"):
                 assert set(r.json()[field]) - keys.CORE_KEYS.keys() == app_keys, (label, field)
     seen = {label: shape(core_only(label, r.json())) for label, r in responses.items()}
-    assert seen == json.loads(SHAPES.read_text())
+    if os.environ.get("RECORD_SHAPES") == "1":  # opt-in: rewrite the fixture, then review its diff
+        SHAPES.write_text(dump(compact(seen)))
+    assert seen == expand(json.loads(SHAPES.read_text()))
 
 
 def test_every_typed_route_has_a_pinned_shape(app):
     typed = pinnable(app.openapi())
     assert {"GET /api/health", "GET /api/core/reminders", "POST /api/agent/conversations"} <= typed
-    pinned = pinned_routes(json.loads(SHAPES.read_text()))  # what exercise() hit: the test above holds them equal
+    # What exercise() hit: the test above holds them equal.
+    pinned = pinned_routes(expand(json.loads(SHAPES.read_text())))
     assert sorted(typed - pinned - UNPINNED.keys()) == [], "exercise() the typed route, or list it in UNPINNED"
     assert sorted(UNPINNED.keys() & pinned) == [], "stale UNPINNED entries: the route is pinned now"
     assert sorted(UNPINNED.keys() - typed) == [], "stale UNPINNED entries: the route is untyped now, or gone"
@@ -501,3 +558,21 @@ def test_the_coverage_check_flags_an_unpinned_typed_route():
     typed = pinnable(demo.openapi())
     assert typed == {"GET /api/core/demo/pinned", "GET /api/core/demo/unpinned"}
     assert typed - pinned_routes(["GET /api/core/demo/pinned admin note"]) == {"GET /api/core/demo/unpinned"}
+
+
+def test_the_fixture_states_core_settings_once_and_round_trips():
+    core = ["timezone", "workspace.name"]
+    settings_body = ["defaults", *[f"defaults.{k}" for k in core], "secrets", "values", *[f"values.{k}" for k in core]]
+    seen = {
+        "GET /api/core/settings admin": settings_body,
+        "PUT /api/core/settings admin": ["defaults", "defaults.timezone", "values"],  # differs: stays spelled out
+        "GET /api/health member": ["ok"],
+    }
+    stored = compact(seen)
+    assert stored[CORE_SETTINGS] == core
+    assert stored["GET /api/core/settings admin"] == [
+        "defaults", "defaults.{core settings}", "secrets", "values", "values.{core settings}",
+    ]  # fmt: skip
+    assert stored["PUT /api/core/settings admin"] == seen["PUT /api/core/settings admin"]
+    assert expand(stored) == seen
+    assert max(len(line) for line in dump(stored).splitlines()) < 40  # one key path per line
