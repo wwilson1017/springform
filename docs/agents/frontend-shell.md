@@ -96,8 +96,8 @@ There is no Sheets admin page, so `sheets` stays reserved but unrouted. `/backup
 
 1. `scripts/gen-types.sh` builds the app with `create_app()` and a throwaway `DATA_DIR`, never running the lifespan, so **no database** is opened; building the app registers the routes. It dumps `app.openapi()`, runs `openapi-typescript` from the frontend's devDependencies, and writes `frontend/src/core/api/types.gen.ts`.
 2. `types.gen.ts` is **committed**. CI regenerates it and fails on diff.
-3. `core/api/client.ts` uses `openapi-fetch` `createClient<paths>()`.
-4. Apps use `paths['/api/todos/…']` and `components['schemas'][…]`.
+3. The throwing helpers in `core/api/client.ts` and the `useJson` hook infer the response from the method and generated path. Use a literal such as `useJson('/api/core/jobs')`, or pass `apiUrl('/api/core/jobs/{name}/run', { name })` for path parameters. Extra parameters become the query string. A literal or `apiUrl` that is not a route for that method fails the type check; a URL built by string interpolation, or a call with an explicit type argument (for a route `types.gen.ts` does not describe), takes the old untyped form. `core/api/handTyped.test.ts` keeps a per-file count of those explicit type arguments, so new ones fail CI.
+4. Use `components['schemas'][…]` to name a schema. The `api` export keeps the full response available to `SheetRow`, which reads the `Retry-After` header on a 429.
 5. Routers are tagged by slug with stable `operationId`s so generated names do not churn.
 6. In a fork, `types.gen.ts` is a generated file and is exempt from the scope check (`forks.md`).
 
@@ -105,7 +105,7 @@ There is no Sheets admin page, so `sheets` stays reserved but unrouted. `/backup
 
 ```ts
 /** The generated DealIn marks defaulted fields required; the server fills them. */
-export const createDeal = (body: Partial<DealIn> & Pick<DealIn, 'title'>) => postJson<Deal>(`${BASE}/deals`, body);
+export const createDeal = (body: Partial<DealIn> & Pick<DealIn, 'title'>) => postJson('/api/crm/deals', body);
 ```
 
 Responses are fine as generated: a defaulted field is always present in what the server returns.

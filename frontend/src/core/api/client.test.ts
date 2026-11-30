@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, del, fetchJson, postJson } from './client';
+import { ApiError, apiUrl, del, fetchJson, postJson } from './client';
 
 function stub(status: number, body?: unknown, pathname = '/example') {
   const assign = vi.fn();
@@ -54,6 +54,6 @@ describe('client', () => {
     const bare = await fetchJson<never>('/api/x').catch((e: ApiError) => e);
     expect(bare.detail).toBe('');
     stub(204);
-    expect(await del('/api/core/files/1')).toBeUndefined();
+    expect(await del(apiUrl('/api/core/files/{file_id}', { file_id: 1 }))).toBeUndefined();
   });
 });

@@ -7,7 +7,7 @@
  */
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { ApiError } from '../../../core/api/client';
+import { ApiError, apiUrl } from '../../../core/api/client';
 import { useJson } from '../../../core/api/useJson';
 import { ContactPicker } from '../../../core/contacts/ContactPicker';
 import { Attachments } from '../../../core/records/Attachments';
@@ -27,7 +27,6 @@ import {
   updateDeal,
   type Deal,
   type DealDetail,
-  type DealHealth,
   type DealPatch,
   type Stage,
   DEAL_ENTITY,
@@ -48,7 +47,7 @@ import { btn, btnDanger, btnPrimary, btnSecondary, card, field, input, label, mu
 
 export function DealDetailPage() {
   const { id } = useParams();
-  const { data: deal, error, reload, setData } = useJson<DealDetail>(dealUrl(id!));
+  const { data: deal, error, reload, setData } = useJson(dealUrl(id!));
   if (error instanceof ApiError && error.status === 404) {
     return (
       <Shell>
@@ -537,7 +536,7 @@ function DealFields({
 }
 
 function Health({ dealId }: { dealId: number }) {
-  const { data, error, reload } = useJson<DealHealth>(`${dealUrl(dealId)}/health`);
+  const { data, error, reload } = useJson(apiUrl('/api/crm/deals/{deal_id}/health', { deal_id: dealId }));
   if (error) return <LoadError label="Couldn't load the deal's health" onRetry={reload} compact />;
   if (!data) return <p className={muted}>Loading…</p>;
   const factors = Object.entries(data.factors);
