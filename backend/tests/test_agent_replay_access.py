@@ -157,6 +157,31 @@ def test_an_older_page_before_its_source_is_named_at_startup(login_as):
     assert json.loads(stored(page)["records"]) == json.loads(stored(run)["records"]) == [["core.context_file", soul]]
 
 
+def test_an_older_page_of_a_page_is_named_at_startup(login_as):
+    admin = login_as("admin")
+    soul = soul_with_marker(admin)
+    cid = chat(admin, message="hello")[0]["id"]
+    outer, inner = (  # parallel calls: a page of a page, both started before the source
+        history.insert_tool_run(
+            conversation_id=cid, tool="core_read_result", args={}, status="done", user_id=admin.user["id"]
+        )
+        for _ in range(2)
+    )
+    end, _ = call(admin, "core_context_file_read", {"filename": "soul.md"}, conversation_id=cid)
+    run = end["tool_run_id"]
+    assert outer < inner < run
+    with db.transaction() as conn:
+        for page, source in ((outer, inner), (inner, run)):
+            conn.execute(
+                "UPDATE core_agent_tool_runs SET records = '[]', args = ?, result = ? WHERE id = ?",
+                (json.dumps({"handle": f"r{source}"}), json.dumps(SECRET), page),
+            )
+        conn.execute("UPDATE core_agent_tool_runs SET records = '[]' WHERE id = ?", (run,))
+    assert execute.backfill_records() == 3
+    assert all(json.loads(stored(i)["records"]) == [["core.context_file", soul]] for i in (outer, inner, run))
+    assert execute.backfill_records() == 0
+
+
 @pytest.mark.parametrize(
     ("tool", "result"),
     [

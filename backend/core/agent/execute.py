@@ -74,20 +74,15 @@ REREAD = ("core_memory_search", "core_context_file_read", "core_read_result")
 def backfill_records() -> int:
     """Give every done chat run stored before `records` existed a deliberate state (startup): what
     the live tool's `reads` names, else history.UNKNOWN, so no older result escapes the recheck.
-    Also recheck the '[]' runs of REREAD. Pages (core_read_result) go last, so each finds its source
-    already filled even when the source's id is higher. Rows load one at a time (bodies can be large).
-    Write only changed rows and return their count."""
+    Also recheck the '[]' runs of REREAD. Pages (core_read_result) copy their source's records, so
+    they go last and are repeated until nothing changes: a page of a page, or one whose source has a
+    higher id, still ends with its source's records. Rows load one at a time (bodies can be large).
+    Write only changed rows and return how many changed."""
     live = registry.current()
-    changed = 0
+    changed: set[int] = set()
     with db.transaction() as conn:
-        ids = conn.execute(
-            """SELECT id FROM core_agent_tool_runs
-                WHERE status = 'done' AND conversation_id IS NOT NULL
-                  AND (records IS NULL OR (records = '[]' AND tool IN (?, ?, ?)))
-                ORDER BY tool = 'core_read_result', id""",
-            REREAD,
-        ).fetchall()
-        for (run_id,) in ids:
+
+        def fill(run_id: int) -> bool:
             row = conn.execute(
                 "SELECT id, tool, args, result, records FROM core_agent_tool_runs WHERE id = ?", (run_id,)
             ).fetchone()
@@ -106,10 +101,26 @@ def backfill_records() -> int:
                     named = history.UNKNOWN  # its tool is gone, so what it named is unknown
             except ValueError:
                 named = history.UNKNOWN
-            if named != row["records"]:
-                conn.execute("UPDATE core_agent_tool_runs SET records = ? WHERE id = ?", (named, row["id"]))
-                changed += 1
-    return changed
+            if named == row["records"]:
+                return False
+            conn.execute("UPDATE core_agent_tool_runs SET records = ? WHERE id = ?", (named, run_id))
+            changed.add(run_id)
+            return True
+
+        rows = conn.execute(
+            """SELECT id, tool FROM core_agent_tool_runs
+                WHERE status = 'done' AND conversation_id IS NOT NULL
+                  AND (records IS NULL OR (records = '[]' AND tool IN (?, ?, ?))) ORDER BY id""",
+            REREAD,
+        ).fetchall()
+        pages = [r["id"] for r in rows if r["tool"] == "core_read_result"]
+        for r in rows:
+            if r["tool"] != "core_read_result":
+                fill(r["id"])
+        for _ in pages:  # each pass settles at least one more link of a page chain
+            if not [run_id for run_id in pages if fill(run_id)]:
+                break
+    return len(changed)
 
 
 def _authorize_targets_in(conn: db.Conn, spec: ToolSpec, user: User, args: dict) -> None:

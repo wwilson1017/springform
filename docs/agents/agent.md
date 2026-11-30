@@ -204,7 +204,8 @@ the user can no longer read. ...]`, and `core_read_result` refuses its handle. T
 untouched, so access that comes back shows it again. At startup `execute.backfill_records` gives
 each older done chat run its `records` from today's `reads` (`[["", 0]]` when its tool is gone).
 It also rechecks `[]` runs of `core_memory_search`, `core_context_file_read` and `core_read_result`
-in id order, pages last (a page's source can have a higher id), updating only changed rows.
+pages last and repeated until nothing changes (a page's source, another page included, can have a higher
+id), updating only changed rows.
 Not revisited: the assistant's own replies, call arguments, a compaction gist written earlier,
 memory facts, and the context of a turn already running.
 
