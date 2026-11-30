@@ -147,7 +147,7 @@ Badge routes return {count, label?}. Errors: `{detail}`; 401 not signed in, 403 
 |---|---|
 | `frontend/src/apps/<slug>/contributions.ts` | A **light** module (no screen code), loaded eagerly. Default-exports `{ slug, settingsCards?: Record<id, () => Promise<Component>>, recordPanels?: Record<entityType, () => Promise<Component>>, nav?: NavItem[] }`. |
 | `frontend/src/apps/<slug>/index.tsx` | Default-exports `{ slug, App }`. Loaded **only** when the app's route is visited. |
-| `frontend/src/apps/<slug>/api.ts`, `pages/`, `components/` | App-internal. API types from `types.gen.ts` (`paths['/api/<slug>/…']`, `components['schemas'][…]`). |
+| `frontend/src/apps/<slug>/api.ts`, `pages/`, `components/` | App-internal. API helpers infer responses from a literal route or `apiUrl(template, params)`. Use `components['schemas'][…]` from `types.gen.ts` for named schemas. |
 
 ```ts
 // contributions.ts (shape)

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { del, putJson } from '../api/client';
+import { apiUrl, del, putJson } from '../api/client';
 import { useJson } from '../api/useJson';
 import BootFallback from '../components/BootFallback';
 import { LoadError } from '../../shared/LoadError';
@@ -98,7 +98,7 @@ export default function UsageCard() {
   async function reset() {
     setBusy(true);
     try {
-      await del(`${SETTINGS}/${KEY}`);
+      await del(apiUrl('/api/core/settings/{key}', { key: KEY }));
       setDraft(null);
       settings.reload();
       toast.success('Rates reset to list prices.');

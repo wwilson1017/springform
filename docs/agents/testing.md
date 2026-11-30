@@ -210,6 +210,7 @@ steps:
 
 - Apps contract: every manifest has `contributions.ts` + `index.tsx` and vice versa; every settings card id has a loader; no `../<otherapp>/` imports.
 - bootSplit: every app lazy; contributions eager but tiny.
+- The frontend API guard counts explicit response types per source file. Lower the file's baseline when converting calls. Forks check only core and shared.
 - Contrast guards on shipped CSS.
 - `Timeline`.
 - `CustomFields` by type.

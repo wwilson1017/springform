@@ -82,15 +82,107 @@ function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   });
 }
 
-export const fetchJson = <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal });
-export const postJson = <T>(path: string, body?: unknown) => send<T>('POST', path, body);
-export const patchJson = <T>(path: string, body: unknown) => send<T>('PATCH', path, body);
-export const putJson = <T>(path: string, body: unknown) => send<T>('PUT', path, body);
+type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
+type Json<R> = R extends { content: { 'application/json': infer J } } ? J : never;
+/** The body route P answers method M with: its 200/201/202 JSON, `void` for a 204, `never` when
+ * no success is JSON (an image route), which leaves the route to the untyped form. */
+export type Res<P extends keyof paths, M extends Method> = P extends keyof paths // one route at a time
+  ? paths[P][M] extends { responses: infer R }
+    ? Json<R[(200 | 201 | 202) & keyof R]> | (204 extends keyof R ? void : never)
+    : never
+  : never;
+/** The routes that answer method M with JSON (or nothing). */
+export type Route<M extends Method> = {
+  [P in keyof paths]: [Res<P, M>] extends [never] ? never : P;
+}[keyof paths];
+/** Routes with no `{param}`, which may be passed as a literal. */
+export type Plain<M extends Method> = Exclude<Route<M>, `${string}{${string}`>;
+type ParamNames<P> = P extends `${string}{${infer Name}}${infer Tail}` ? Name | ParamNames<Tail> : never;
+type NotARoute = {
+  'Not a route for this method in types.gen.ts: build it with apiUrl(), or pass a type argument': never;
+};
+/** The untyped form's path: any runtime string, but not a literal or `ApiUrl` the typed form refused. */
+export type Untyped<S extends string> = string extends S ? S : NotARoute;
+declare const route: unique symbol;
+export type ApiUrl<P extends keyof paths> = string & { readonly [route]: P };
+
+/** Use a literal for a plain route, e.g. fetchJson('/api/core/jobs'). For parameters use
+ * postJson(apiUrl('/api/core/jobs/{name}/run', { name })). Extra keys become query parameters. */
+export function apiUrl<P extends keyof paths>(
+  path: P,
+  params: Record<ParamNames<P>, string | number> & Record<string, string | number | boolean | null | undefined>,
+): ApiUrl<P> {
+  const pathKeys = new Set<string>();
+  const url = path.replace(/\{([^}]+)\}/g, (_, key: string) => {
+    pathKeys.add(key);
+    return encodeURIComponent(String(params[key]));
+  });
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (!pathKeys.has(key) && value != null && value !== '') query.set(key, String(value));
+  }
+  const qs = query.toString(); // not query.size: Safari < 17 lacks it
+  return (qs ? `${url}?${qs}` : url) as ApiUrl<P>;
+}
+
+export function fetchJson<P extends Route<'get'>>(
+  path: Extract<P, Plain<'get'>> | ApiUrl<P>,
+  signal?: AbortSignal,
+): Promise<Res<P, 'get'>>;
+export function fetchJson<T = unknown, S extends string = string>(
+  path: S & Untyped<S>,
+  signal?: AbortSignal,
+): Promise<T>;
+export function fetchJson(path: string, signal?: AbortSignal) {
+  return request(path, { signal });
+}
+
+export function postJson<P extends Route<'post'>>(
+  path: Extract<P, Plain<'post'>> | ApiUrl<P>,
+  body?: unknown,
+): Promise<Res<P, 'post'>>;
+export function postJson<T = unknown, S extends string = string>(path: S & Untyped<S>, body?: unknown): Promise<T>;
+export function postJson(path: string, body?: unknown) {
+  return send('POST', path, body);
+}
+
+export function patchJson<P extends Route<'patch'>>(
+  path: Extract<P, Plain<'patch'>> | ApiUrl<P>,
+  body: unknown,
+): Promise<Res<P, 'patch'>>;
+export function patchJson<T = unknown, S extends string = string>(path: S & Untyped<S>, body: unknown): Promise<T>;
+export function patchJson(path: string, body: unknown) {
+  return send('PATCH', path, body);
+}
+
+export function putJson<P extends Route<'put'>>(
+  path: Extract<P, Plain<'put'>> | ApiUrl<P>,
+  body: unknown,
+): Promise<Res<P, 'put'>>;
+export function putJson<T = unknown, S extends string = string>(path: S & Untyped<S>, body: unknown): Promise<T>;
+export function putJson(path: string, body: unknown) {
+  return send('PUT', path, body);
+}
+
 /** DELETE; a few routes (push unsubscribe) take a JSON body, and a few answer with one. */
-export const del = <T = void>(path: string, body?: unknown) =>
-  body === undefined ? request<T>(path, { method: 'DELETE' }) : send<T>('DELETE', path, body);
+export function del<P extends Route<'delete'>>(
+  path: Extract<P, Plain<'delete'>> | ApiUrl<P>,
+  body?: unknown,
+): Promise<Res<P, 'delete'>>;
+export function del<T = void, S extends string = string>(path: S & Untyped<S>, body?: unknown): Promise<T>;
+export function del(path: string, body?: unknown) {
+  return body === undefined ? request(path, { method: 'DELETE' }) : send('DELETE', path, body);
+}
+
 /** Multipart POST; the browser sets the boundary, so no Content-Type header here. */
-export const upload = <T>(path: string, form: FormData) => request<T>(path, { method: 'POST', body: form });
+export function upload<P extends Route<'post'>>(
+  path: Extract<P, Plain<'post'>> | ApiUrl<P>,
+  form: FormData,
+): Promise<Res<P, 'post'>>;
+export function upload<T = unknown, S extends string = string>(path: S & Untyped<S>, form: FormData): Promise<T>;
+export function upload(path: string, form: FormData) {
+  return request(path, { method: 'POST', body: form });
+}
 
 /**
  * The typed client over the generated OpenAPI `paths` (`api.GET('/api/todos/...')`). It returns

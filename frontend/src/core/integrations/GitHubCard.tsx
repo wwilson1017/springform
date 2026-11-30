@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { del, putJson } from '../api/client';
+import { apiUrl, del, putJson } from '../api/client';
 import { useJson } from '../api/useJson';
 import BootFallback from '../components/BootFallback';
 import { SETTINGS_URL, type CoreSettings } from '../settings/types';
@@ -132,7 +132,7 @@ function TokenForm({ settings, onSaved }: FormProps) {
       message: 'New requests will not reach GitHub until a token is set again.',
     });
     // DELETE answers with the same settings view as PUT.
-    if (ok) void run(() => del(`${SETTINGS_URL}/github.token`) as unknown as Promise<CoreSettings>, 'Token cleared');
+    if (ok) void run(() => del(apiUrl('/api/core/settings/{key}', { key: 'github.token' })), 'Token cleared');
   }
 
   return (
