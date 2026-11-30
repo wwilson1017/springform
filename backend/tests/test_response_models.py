@@ -518,7 +518,7 @@ def test_typed_routes_answer_with_their_recorded_keys(app, login_as, monkeypatch
     seen = {label: shape(core_only(label, r.json())) for label, r in responses.items()}
     if os.environ.get("RECORD_SHAPES") == "1":  # opt-in: rewrite the fixture, then review its diff
         SHAPES.write_text(dump(compact(seen)))
-    assert seen == expand(json.loads(SHAPES.read_text()))
+    assert compact(seen) == json.loads(SHAPES.read_text())  # exact: order and duplicates count, as written
 
 
 def test_every_typed_route_has_a_pinned_shape(app):
