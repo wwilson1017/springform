@@ -12,23 +12,7 @@ changelog = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(changelog)
 
 HEAD = "# Changelog\n\nConventions.\n\n## [Unreleased]\n\n"
-UNRELEASED_MSG = (
-    "## [Unreleased] in CHANGELOG.md holds entries: put each PR's entry in its own file in changelog.d/ "
-    "(see changelog.d/README.md)"
-)
 OLD = "## [0.1.0] - 2026-01-01\n\n### Fixed\n\n- Old fix.\n"
-
-
-def problems(root: pathlib.Path) -> list[str]:
-    out = []
-    if changelog.unreleased_body((root / "CHANGELOG.md").read_text()):
-        out.append(UNRELEASED_MSG)
-    for f in changelog.pending(root):
-        try:
-            changelog.parse(f.read_text())
-        except ValueError as e:
-            out.append(f"changelog.d/{f.name} {e}")
-    return out
 
 
 def tree(tmp_path: pathlib.Path, text: str, **files: str) -> pathlib.Path:
@@ -42,21 +26,44 @@ def tree(tmp_path: pathlib.Path, text: str, **files: str) -> pathlib.Path:
 def test_real_changelog_and_pending_files_pass():
     text = (ROOT / "CHANGELOG.md").read_text()
     assert changelog.UNRELEASED in text and "\n## [0.4.1] - " in text  # reached the real file
-    assert problems(ROOT) == []
+    assert changelog.check(ROOT) == []
 
 
 def test_flags_a_line_under_unreleased(tmp_path):
     root = tree(tmp_path, HEAD + "### Fixed\n\n- Added the old way.\n\n" + OLD)
-    assert problems(root) == [UNRELEASED_MSG]
+    assert changelog.check(root) == [changelog.UNRELEASED_MSG]
 
 
 @pytest.mark.parametrize(
     "body",
-    ["", "- no heading\n", "### Fixes\n\n- typo\n", "### Fixed\n\n", "### Fixed\n\n- a\n\n### Fixed\n\n- b\n"],
+    [
+        "",
+        "- no heading\n",
+        "### Fixes\n\n- typo\n",
+        "### Fixed\n\n",
+        "### Fixed\n\n- a\n\n### Fixed\n\n- b\n",
+        "### Fixed\n\n- a\n\nA loose paragraph.\n",
+        "### Fixed\n\n- a\n- \n- b\n",
+    ],
 )
 def test_flags_a_malformed_pending_file(tmp_path, body):
     root = tree(tmp_path, HEAD + OLD, bad=body)
-    assert [p.split(" ")[0] for p in problems(root)] == ["changelog.d/bad.md"]
+    assert [p.split(" ")[0] for p in changelog.check(root)] == ["changelog.d/bad.md"]
+
+
+def test_flags_an_entry_without_the_md_extension(tmp_path):
+    root = tree(tmp_path, HEAD + OLD)
+    (root / "changelog.d" / "196-fix.m").write_text("### Fixed\n\n- a\n")
+    assert changelog.check(root) == ["changelog.d/196-fix.m must end in .md"]
+
+
+def test_fold_tolerates_stray_whitespace_under_unreleased(tmp_path):
+    root = tree(tmp_path, HEAD.replace("]\n\n", "]\n  \n") + OLD, a="### Fixed\n\n- A fix.\n")
+    changelog.fold(root, "0.2.0", "2026-02-02")
+    assert (
+        "## [Unreleased]\n\n## [0.2.0] - 2026-02-02\n\n### Fixed\n\n- A fix.\n\n## [0.1.0]"
+        in (root / "CHANGELOG.md").read_text()
+    )
 
 
 def test_fold_writes_todays_format_and_rerun_is_a_no_op(tmp_path):
@@ -70,7 +77,7 @@ def test_fold_writes_todays_format_and_rerun_is_a_no_op(tmp_path):
             "13-c": "### Added\n\n- A feature.\n",
         },
     )
-    assert problems(root) == []
+    assert changelog.check(root) == []
     assert changelog.fold(root, "0.2.0", "2026-02-02") == "folded 3 file(s) into 0.2.0"
     after = (root / "CHANGELOG.md").read_text()
     folded = (

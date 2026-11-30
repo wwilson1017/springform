@@ -14,3 +14,5 @@ under the release heading: one or more `### Added`, `### Changed`, `### Fixed`, 
 The release PR runs `scripts/changelog.py X.Y.Z`, which folds every file here into `CHANGELOG.md`
 under `## [X.Y.Z] - <today>` and deletes them. `backend/tests/test_changelog.py` fails on a file it
 cannot parse and on any entry written under `## [Unreleased]` in `CHANGELOG.md`.
+
+A PR that merges while the release PR is open keeps its file here and is folded into the next release.

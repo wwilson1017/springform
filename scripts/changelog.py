@@ -23,8 +23,15 @@ SECTIONS = ("Added", "Changed", "Fixed", "Removed", "Schema")
 UNRELEASED = "## [Unreleased]\n"
 
 
+UNRELEASED_MSG = (
+    "## [Unreleased] in CHANGELOG.md holds entries: put each PR's entry in its own file in changelog.d/ "
+    "(see changelog.d/README.md)"
+)
+
+
 def pending(root: pathlib.Path) -> list[pathlib.Path]:
-    return sorted(p for p in (root / "changelog.d").glob("*.md") if p.name != "README.md")
+    """Every file in changelog.d/ but its README, so a misnamed entry is flagged rather than skipped."""
+    return sorted(p for p in (root / "changelog.d").iterdir() if p.name != "README.md")
 
 
 def parse(text: str) -> dict[str, str]:
@@ -39,19 +46,35 @@ def parse(text: str) -> dict[str, str]:
             raise ValueError(f"unknown section '{name}'; use one of {', '.join(SECTIONS)}")
         if name in out:
             raise ValueError(f"section '{name}' appears twice")
-        if not body.startswith("- ") or re.search(r"^#", body, flags=re.M):
-            raise ValueError(f"section '{name}' needs '- ' entries and no other headings")
+        # Each line is a "- " entry or its two-space continuation: no blank lines, headings or loose text.
+        if not body.startswith("- ") or not all(re.match(r"(- |  )\S", ln) for ln in body.split("\n")):
+            raise ValueError(f"section '{name}' needs '- ' entries, wrapped lines indented two spaces")
         out[name] = body
     if not out:
         raise ValueError("is empty")
     return out
 
 
-def unreleased_body(changelog: str) -> str:
-    """What sits between `## [Unreleased]` and the next version heading; empty between releases."""
+def _unreleased(changelog: str) -> tuple[int, int]:
+    """Start and end of what sits between `## [Unreleased]` and the next version heading."""
     start = changelog.index(UNRELEASED) + len(UNRELEASED)
     end = changelog.find("\n## [", start)
-    return changelog[start : end if end >= 0 else len(changelog)].strip()
+    return start, (end + 1 if end >= 0 else len(changelog))
+
+
+def check(root: pathlib.Path) -> list[str]:
+    """What CI and the fold refuse: entries under Unreleased, and pending files that do not parse."""
+    changelog = (root / "CHANGELOG.md").read_text()
+    start, end = _unreleased(changelog)
+    out = [UNRELEASED_MSG] if changelog[start:end].strip() else []
+    for f in pending(root):
+        try:
+            if f.suffix != ".md":
+                raise ValueError("must end in .md")
+            parse(f.read_text())
+        except ValueError as e:
+            out.append(f"changelog.d/{f.name} {e}")
+    return out
 
 
 def fold(root: pathlib.Path, version: str, date: str) -> str:
@@ -64,19 +87,17 @@ def fold(root: pathlib.Path, version: str, date: str) -> str:
         return f"{version} already folded; nothing to do"
     if not files:
         raise SystemExit("no pending entries in changelog.d/")
-    if unreleased_body(changelog):
-        raise SystemExit("## [Unreleased] holds entries; move them into changelog.d/ first")
+    if problems := check(root):
+        raise SystemExit("\n".join(problems))
     merged: dict[str, list[str]] = {s: [] for s in SECTIONS}
     for f in files:
-        try:
-            for name, body in parse(f.read_text()).items():
-                merged[name].append(body)
-        except ValueError as e:
-            raise SystemExit(f"changelog.d/{f.name} {e}") from None
+        for name, body in parse(f.read_text()).items():
+            merged[name].append(body)
     section = f"## [{version}] - {date}\n\n" + "".join(
         f"### {name}\n\n" + "\n".join(bodies) + "\n\n" for name, bodies in merged.items() if bodies
     )
-    path.write_text(changelog.replace(UNRELEASED + "\n", UNRELEASED + "\n" + section, 1))
+    start, end = _unreleased(changelog)
+    path.write_text(changelog[:start] + "\n" + section + changelog[end:])
     for f in files:
         f.unlink()
     return f"folded {len(files)} file(s) into {version}"
