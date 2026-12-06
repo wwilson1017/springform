@@ -6,7 +6,7 @@
  */
 
 import type { ConfirmState } from './confirmState';
-import type { ChatEvent, ServerMessage, ToolStatus } from './types';
+import type { ChatEvent, ServerMessage, ToolPreview, ToolStatus, Why } from './types';
 
 export interface ToolPart {
   kind: 'tool';
@@ -26,8 +26,12 @@ export interface ToolPart {
   canAlwaysAllow?: boolean;
   /** Cards with the same key are drawn as one batch card. */
   batch?: string | null;
-  /** A bulk edit: its changes and Undo come from GET /api/agent/change-lists/{runId}. */
+  /** Its changes and Undo come from GET /api/agent/change-lists/{runId}. */
   changeList?: boolean;
+  /** The server-built card (pending runs only); a resolved card keeps the one it had. */
+  preview?: ToolPreview;
+  /** Why the card asks. */
+  why?: Why;
 }
 
 export type Part = { kind: 'text'; text: string } | ToolPart;
@@ -94,6 +98,8 @@ export function fromServer(rows: ServerMessage[]): ChatMessage[] {
         canAlwaysAllow: c.can_always_allow,
         batch: c.batch,
         changeList: c.change_list,
+        preview: c.preview ?? undefined,
+        why: c.why ?? undefined,
         ...(status === 'pending' && c.tool_run_id != null ? { confirm: { phase: 'pending' as const } } : {}),
       });
     }
@@ -167,6 +173,8 @@ export function applyEvent(m: ChatMessage, e: ChatEvent): ChatMessage {
         canAlwaysAllow: e.can_always_allow,
         batch: e.batch,
         changeList: e.change_list !== undefined,
+        preview: e.preview,
+        why: e.why,
         confirm: { phase: 'pending' },
       }));
     }

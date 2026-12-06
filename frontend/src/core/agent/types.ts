@@ -13,6 +13,11 @@ export type Conversation = S['Conversation'];
 /** A tool-run row's status (agent.md §7), plus `running` while the call streams. */
 export type ToolStatus = NonNullable<ServerToolCall['status']> | 'running';
 export type ServerToolCall = S['ServerToolCall'];
+/** What an Approve card shows, built by the server (agent.md §6, card previews). */
+export type ToolPreview = S['ToolPreview'];
+export type PreviewField = S['PreviewField'];
+/** Why a card asks: the card's reason chip. */
+export type Why = NonNullable<ServerToolCall['why']>;
 export type ServerMessage = S['ServerMessage'];
 /** GET /api/agent/conversations/{id} */
 export type ConversationDetail = S['ConversationDetail'];
@@ -57,8 +62,11 @@ export type ChatEvent = { seq?: number; turn_id?: number } & (
       can_always_allow?: boolean;
       /** Pending cards with the same key share one card (same step, tool and argument names). */
       batch?: string | null;
-      /** A bulk edit: the card lists the changes the server read (GET /api/agent/change-lists/{tool_run_id}). */
+      /** The card lists the changes the server read (GET /api/agent/change-lists/{tool_run_id}). */
       change_list?: { changes: number; records: number };
+      /** Added at delivery while the run is pending: the server-built card and why it asks. */
+      preview?: ToolPreview;
+      why?: Why;
     }
   | { type: 'steer'; text: string } // a message sent while the turn ran, now shown to the model
   | { type: 'done'; model?: string; stopped?: boolean }
