@@ -13,8 +13,8 @@ what was shown, where it runs, and the implementation revision.
 `summary` is the optional user-facing line on the Approve card; `{record}` in it becomes the names
 of `targets(args)`, read-checked (agent.md §6, "Card previews"). In `input_schema`, a top-level
 `"x-records"` map ({arg name: entity type or NAMERS key}) says which arguments hold record ids, so the card
-shows names; `contentMediaType: "text/markdown"` marks Markdown text. Neither reaches a provider
-or MCP client (`wire_schema`).
+shows names; the map never reaches a provider or MCP client (`wire_schema`). A property's
+standard `contentMediaType: "text/markdown"` marks Markdown text.
 `reads(args, result)` names the records a result carries, as (entity_type, id) pairs; they are
 stored on the run and rechecked for read access whenever the result is shown again
 (authorization.md §5). `records_in` and `linked` build one from a per-dict matcher.

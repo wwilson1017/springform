@@ -73,7 +73,7 @@ def _is_int(value) -> bool:
 
 
 def _article(label: str) -> str:
-    return "an" if label[:1] in "aeiou" else "a"
+    return "an" if label[:1] in "aeio" else "a"  # "a user": no label starts with a vowel-sounding u
 
 
 def _type_label(entity_type: str, plural: bool) -> str:

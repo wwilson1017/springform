@@ -162,12 +162,16 @@ def test_projects_users_and_people_show_names(db, app, make_user):
     todo_spec = agent_registry.get("todos_create")
     assert todo_spec is not None
     fields = preview.preview_in(
-        db.get_conn(), user, todo_spec, {"title": "x", "project_id": project, "owner_user_id": user.id}
+        db.get_conn(),
+        user,
+        todo_spec,
+        {"title": "x", "project_id": project, "owner_user_id": user.id, "assignee_user_id": 999999},
     )["fields"]
     assert [(f["label"], f["text"]) for f in fields] == [
         ("Title", "x"),
         ("Project", "Spring menu"),
         ("Owner", user.name),
+        ("Assignee", "a user you can't see"),
     ]
 
 
