@@ -177,7 +177,10 @@ def test_a_remote_write_runs_once_with_the_stored_args(admin, stub, allow_privat
         e for e in events(admin.post("/api/agent/chat", json={"message": "add butter"})) if e["type"] == "confirm"
     ][0]
     ok = admin.post("/api/agent/confirm", json={"tool_run_id": confirm["tool_run_id"], "decision": "approve"}).json()
-    assert ok == {"status": "done", "result": "Added 'Butter'"} and calls[-1] == ("add_item", {"title": "Butter"})
+    assert ok == {"status": "done", "result": "Added 'Butter'", "record": None} and calls[-1] == (
+        "add_item",
+        {"title": "Butter"},
+    )
     again = admin.post("/api/agent/confirm", json={"tool_run_id": confirm["tool_run_id"], "decision": "approve"}).json()
     assert again["status"] == "already_resolved" and [c for c in calls if c == ("add_item", {"title": "Butter"})] == [
         calls[-1]

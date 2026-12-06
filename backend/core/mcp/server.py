@@ -51,7 +51,7 @@ def _tool(s: ToolSpec) -> types.Tool:
         name=s.name,
         title=title,
         description=s.description,
-        input_schema=s.input_schema,
+        input_schema=s.wire_schema,
         annotations=types.ToolAnnotations(
             title=title, read_only_hint=not s.writes, destructive_hint=s.destructive, open_world_hint=s.external_effect
         ),

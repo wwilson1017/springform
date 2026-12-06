@@ -1,4 +1,4 @@
-"""Change lists (agent.md §6, "Change lists and Undo"): the field changes of one bulk tool run
+"""Change lists (agent.md §6, "Change lists and Undo"): the field changes of one tool run
 (`ToolSpec.change_list`), read from `core_change_log` by the server, never from the model.
 
 - A call that needs a card is staged: `execute.dry_run` runs it and rolls it back, and `stage`
@@ -15,7 +15,7 @@ import json
 from collections import defaultdict
 
 from backend.core import clock, db, entities
-from backend.core.agent import history
+from backend.core.agent import history, preview, registry as tool_registry
 from backend.core.auth.deps import User
 from backend.core.errors import AppError, Conflict, NotFound
 
@@ -49,11 +49,12 @@ def rows_since_in(conn: db.Conn, mark: int) -> list[dict]:
 
 def notes_of(result) -> list[str]:
     """What a change-list tool's result says beyond its rows: its `errors` (records it will not
-    change) and `notes` (effects the change log does not show), as text."""
+    change), and `notes` or `effects` (effects the change log does not show), as text. A list only:
+    a todo's own `notes` is a string."""
     if not isinstance(result, dict):
         return []
     out = []
-    for key in ("errors", "notes"):
+    for key in ("errors", "notes", "effects"):
         items = result.get(key)
         for item in items if isinstance(items, list) else []:
             out.append(item if isinstance(item, str) else json.dumps(item, default=str))
@@ -135,7 +136,7 @@ def get_in(conn: db.Conn, user: User, run_id: int) -> dict | None:
     """The `ChangeList` of the user's own run; None for a missing list or another user's. Only
     records the user can read now are shown; the rest are counted in `hidden`."""
     row = conn.execute(
-        """SELECT l.*, t.status AS run_status FROM core_agent_change_lists l
+        """SELECT l.*, t.status AS run_status, t.tool FROM core_agent_change_lists l
              JOIN core_agent_tool_runs t ON t.id = l.tool_run_id WHERE l.tool_run_id = ? AND l.user_id = ?""",
         (run_id, user.id),
     ).fetchone()
@@ -160,7 +161,16 @@ def get_in(conn: db.Conn, user: User, run_id: int) -> dict | None:
             if r["entity_id"] in titles[r["entity_type"]]
         ]
 
-    visible = shown(rows)
+    spec = tool_registry.get(row["tool"])
+    visible = [
+        {
+            **r,
+            "label": preview.change_label(spec, r["field"]),
+            "old_text": preview.change_text_in(conn, user, spec, r["field"], r["old"]),
+            "new_text": preview.change_text_in(conn, user, spec, r["field"], r["new"]),
+        }
+        for r in shown(rows)
+    ]
     skipped = shown(undo["skipped"]) if undo else []
     return {
         "tool_run_id": run_id,

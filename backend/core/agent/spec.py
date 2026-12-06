@@ -10,7 +10,11 @@ Two handler forms:
 puts the card back for a call that would take a record out of view; `always_confirm` forces a
 card even for reads (every remote tool, except a trusted server's read). `tool_def_sha256` binds a pending approval to exactly
 what was shown, where it runs, and the implementation revision.
-`summary` is the optional user-facing line on the Approve card.
+`summary` is the optional user-facing line on the Approve card; `{record}` in it becomes the names
+of `targets(args)`, read-checked (agent.md §6, "Card previews"). In `input_schema`, a top-level
+`"x-records"` map ({arg name: entity type or NAMERS key}) says which arguments hold record ids, so the card
+shows names; `contentMediaType: "text/markdown"` marks Markdown text. Neither reaches a provider
+or MCP client (`wire_schema`).
 `reads(args, result)` names the records a result carries, as (entity_type, id) pairs; they are
 stored on the run and rechecked for read access whenever the result is shown again
 (authorization.md §5). `records_in` and `linked` build one from a per-dict matcher.
@@ -30,6 +34,7 @@ if TYPE_CHECKING:
     from backend.core.db import Conn
 
 ROUTINE = "routine"
+RECORDS_KEY = "x-records"
 
 # The AI tool on the other end of an inbound MCP call (docs/agents/mcp.md §1), self-reported and so
 # untrusted; None in chat and jobs. Core sets it around the call; a `handler_in` may read it.
@@ -41,6 +46,12 @@ calling_tainted: contextvars.ContextVar[bool] = contextvars.ContextVar("calling_
 calling_conversation: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "tool_calling_conversation", default=None
 )
+
+
+# Record types an Approve card can name that are not registered entities (agent.md §4):
+# {type: (label, names_fn)}; names_fn(user, conn, ids) returns the names of the ids `user` may read.
+# Core registers core.user in preview.py; an app registers its own beside its tools.
+NAMERS: dict[str, tuple[str, Callable[[User, Conn, list[int]], dict[int, str]]]] = {}
 
 
 def _always(user: User) -> bool:
@@ -72,7 +83,7 @@ class ToolSpec:
     destructive: bool = False  # MCP destructiveHint: the write discards data for good. Not hashed
     # The records a result carries, for the replay recheck (history.recheck). Not hashed
     reads: Callable[[dict, Any], Iterable[tuple[str, int]]] | None = None
-    # A bulk edit: its card lists old -> new as the server reads them, and the user can undo it
+    # Its card lists old -> new as the server reads them, and the user can undo it
     # (agent.md §6, "Change lists and Undo"). Needs handler_in. Not hashed
     change_list: bool = False
     trusted: bool = False  # a tool of a trusted outbound MCP server (mcp.md §2). Not hashed
@@ -81,9 +92,14 @@ class ToolSpec:
     def remote(self) -> bool:
         return self.server_url is not None
 
+    @property
+    def wire_schema(self) -> dict:
+        """`input_schema` as providers and MCP clients see it: without the card-only `x-records` map."""
+        return {k: v for k, v in self.input_schema.items() if k != RECORDS_KEY}
+
     def provider_def(self) -> dict:
         """What a model provider sees."""
-        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
+        return {"name": self.name, "description": self.description, "input_schema": self.wire_schema}
 
 
 Record = tuple[str, int]

@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 from backend.core.agent import change_lists, deferred, execute, history, turn_hooks
 from backend.core.agent.aio import in_thread
-from backend.core.agent.engine import batch_key, card_extras, needs_confirmation, rule_skips
+from backend.core.agent.engine import batch_key, needs_confirmation, rule_skips
 from backend.core.agent.spec import tool_def_sha256
 from backend.core.agent.turn_hooks import TurnState
 from backend.core.agent.write_budget import BudgetAction
@@ -233,6 +233,8 @@ async def run_call(
                 history.insert_tool_run, **record, tool_def_sha256=tool_def_sha256(spec), status="pending"
             )
         state.pending = True
+        # stored as is: what names records or depends on the taint (engine.card_view) is added each
+        # time the event is delivered (detached._shown); `batch` stays, run_calls groups by it
         emit(
             {
                 "type": "confirm",
@@ -242,7 +244,7 @@ async def run_call(
                 "msg_id": message_id,
                 "args": args,
                 "summary": spec.summary,
-                **card_extras(spec, args, state.tainted, message_id),
+                "batch": batch_key(spec, args, message_id),
                 **({"change_list": listed} if listed else {}),
             }
         )

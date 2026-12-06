@@ -4234,7 +4234,7 @@ export interface components {
         };
         /**
          * ChangeList
-         * @description A bulk run's changes (agent.md §6). `staged` waits on its card; `not_applied` was denied,
+         * @description A change-list run's changes (agent.md §6). `staged` waits on its card; `not_applied` was denied,
          *     stale or refused; `reverted`/`skipped` come with `undone`. Records the caller cannot read now
          *     are left out and counted in `hidden`.
          */
@@ -4259,7 +4259,8 @@ export interface components {
         };
         /**
          * ChangeListRow
-         * @description One field of one record: `old` and `new` as the change log holds them.
+         * @description One field of one record: `old` and `new` as the change log holds them; `label`, `old_text`
+         *     and `new_text` as the card shows them (preview.change_text_in).
          */
         ChangeListRow: {
             /** Entity Id */
@@ -4268,10 +4269,16 @@ export interface components {
             entity_type: string;
             /** Field */
             field: string;
+            /** Label */
+            label: string;
             /** New */
             new: unknown;
+            /** New Text */
+            new_text: string;
             /** Old */
             old: unknown;
+            /** Old Text */
+            old_text: string;
             /** Title */
             title: string;
         };
@@ -4491,6 +4498,7 @@ export interface components {
             current?: ("pending" | "executing" | "done" | "denied" | "error" | "stale" | "uncertain" | "interrupted") | null;
             /** Error */
             error?: string | null;
+            record?: components["schemas"]["SavedRecord"] | null;
             /** Result */
             result?: unknown;
             /** Rule Saved */
@@ -6442,6 +6450,28 @@ export interface components {
             /** Window Days */
             window_days: number;
         };
+        /**
+         * PreviewField
+         * @description One argument as an Approve card shows it (preview.py): `text` for text and markdown, `items`
+         *     for a list, `groups` (one field list per object) for a group.
+         */
+        PreviewField: {
+            /** Groups */
+            groups: components["schemas"]["PreviewField"][][];
+            /** Items */
+            items: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "markdown" | "list" | "group";
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Text */
+            text: string;
+        };
         /** PreviewIn */
         PreviewIn: {
             /**
@@ -6449,6 +6479,18 @@ export interface components {
              * @enum {string}
              */
             role: "admin" | "member";
+        };
+        /**
+         * PreviewRecord
+         * @description A record the call changes; `title` and `url` are None when the user cannot read it.
+         */
+        PreviewRecord: {
+            /** Label */
+            label: string;
+            /** Title */
+            title: string | null;
+            /** Url */
+            url: string | null;
         };
         /** Project */
         Project: {
@@ -6902,6 +6944,13 @@ export interface components {
             /** Voided */
             voided: boolean;
         };
+        /** SavedRecord */
+        SavedRecord: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
         /**
          * SavedView
          * @description `version` is the equality token an edit must send back; `can_edit`: owner or admin.
@@ -7025,6 +7074,7 @@ export interface components {
             change_list: boolean;
             /** Error */
             error: string | null;
+            preview?: components["schemas"]["ToolPreview"] | null;
             /** Result */
             result: unknown;
             /** Status */
@@ -7035,6 +7085,8 @@ export interface components {
             tool_run_id: number | null;
             /** Tool Use Id */
             tool_use_id: string;
+            /** Why */
+            why?: ("outside" | "outside_content" | "hides" | "destructive" | "shared") | null;
         };
         /** SettingsCard */
         SettingsCard: {
@@ -7418,6 +7470,15 @@ export interface components {
             id: number;
             /** Rev */
             rev: number;
+        };
+        /** ToolPreview */
+        ToolPreview: {
+            /** Fields */
+            fields: components["schemas"]["PreviewField"][];
+            /** Headline */
+            headline: string;
+            /** Records */
+            records: components["schemas"]["PreviewRecord"][];
         };
         /** TouchEvent */
         TouchEvent: {
