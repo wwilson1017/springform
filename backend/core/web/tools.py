@@ -177,6 +177,7 @@ def get_tools() -> list[ToolSpec]:
             enabled=enabled,
             untrusted_source=True,
             mcp_exposed=False,
+            summary="Search the web for this.",
             reads=lambda args, result: [],  # text from the internet, no record
         ),
         ToolSpec(
@@ -196,6 +197,7 @@ def get_tools() -> list[ToolSpec]:
             enabled=enabled,
             untrusted_source=True,
             mcp_exposed=False,
+            summary="Open this web page and read it.",
             reads=lambda args, result: [],  # text from the internet, no record
         ),
     ]

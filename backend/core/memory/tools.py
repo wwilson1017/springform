@@ -84,7 +84,7 @@ def get_tools() -> list[ToolSpec]:
             writes=True,
             handler_in=_remember,
             targets=_no_targets,
-            summary="Save this fact to the business memory.",
+            summary="Save this fact to the shared business memory.",
             reads=lambda args, result: [],  # the saved fact, no record
         ),
         ToolSpec(
@@ -109,7 +109,7 @@ def get_tools() -> list[ToolSpec]:
                 "type": "object",
                 "properties": {
                     "filename": {"type": "string"},
-                    "content": {"type": "string"},
+                    "content": {"type": "string", "contentMediaType": "text/markdown"},
                     "drop_entries": {
                         "type": "boolean",
                         "description": "True only to remove entries on purpose.",
@@ -123,7 +123,7 @@ def get_tools() -> list[ToolSpec]:
             always_confirm=True,
             mcp_exposed=False,
             enabled=lambda user: user.is_admin,
-            summary="Replace this context file with the content below.",
+            summary="Replace this context file with the text below.",
             reads=lambda args, result: [],  # file metadata, no record
         ),
     ]

@@ -50,7 +50,14 @@ def get_tools() -> list[ToolSpec]:
             ),
             input_schema={
                 "type": "object",
-                "properties": {**RECORD, "body": {"type": "string", "description": "The note, plain text or Markdown"}},
+                "properties": {
+                    **RECORD,
+                    "body": {
+                        "type": "string",
+                        "description": "The note, plain text or Markdown",
+                        "contentMediaType": "text/markdown",
+                    },
+                },
                 "required": ["entity_type", "entity_id", "body"],
             },
             writes=True,
@@ -59,6 +66,6 @@ def get_tools() -> list[ToolSpec]:
             targets=record,
             reads=lambda args, result: record(args),
             enabled=human,
-            summary="Add this note to the record's timeline.",
+            summary="Add this note to {record}.",
         ),
     ]

@@ -4,11 +4,12 @@ Approve card: they add directory records every member sees) and run through `han
 approval transaction. Every record in a result carries `url`, the link that opens it."""
 
 from backend.core import db, entities
-from backend.core.agent.spec import ToolSpec, records_in
+from backend.core.agent.spec import RECORDS_KEY, ToolSpec, records_in
 from backend.core.contacts import api as contacts
 from backend.core.timeline.tools import human, url
 
 PERSON, ORGANIZATION = "core.person", "core.organization"
+_RECORDS = {"person_id": PERSON, "organization_id": ORGANIZATION}  # ids an Approve card shows as names
 LINKED = (
     " Every record in the result carries a `url` that opens it: give it when you name one. Never build one yourself."
 )
@@ -145,7 +146,8 @@ def _write(
     name: str, description: str, handler_in, properties: dict, required: tuple, targets, summary: str
 ) -> ToolSpec:
     return ToolSpec(
-        name=name, description=description + LINKED, input_schema={"type": "object", "properties": properties, "required": list(required)},
+        name=name, description=description + LINKED,
+        input_schema={"type": "object", "properties": properties, "required": list(required), RECORDS_KEY: _RECORDS},
         writes=True, handler_in=handler_in, targets=targets, enabled=human, summary=summary,
         reads=lambda args, result: [*targets(args), *_reads(args, result)],
     )  # fmt: skip
@@ -196,7 +198,7 @@ def get_tools() -> list[ToolSpec]:
             },
             ("name",),
             lambda args: [(ORGANIZATION, int(args["organization_id"]))] if args.get("organization_id") else [],
-            summary="Add this person to your contacts.",
+            summary="Add this person to your team's shared contacts.",
         ),  # fmt: skip
         _write(
             "core_create_organization",
@@ -210,7 +212,7 @@ def get_tools() -> list[ToolSpec]:
             },
             ("name",),
             lambda args: [],
-            summary="Add this organization to your contacts.",
+            summary="Add this organization to your team's shared contacts.",
         ),  # fmt: skip
         _write(
             "core_link_person_organization",
@@ -225,6 +227,6 @@ def get_tools() -> list[ToolSpec]:
             },
             ("person_id", "organization_id"),
             lambda args: [(PERSON, int(args["person_id"])), (ORGANIZATION, int(args["organization_id"]))],
-            summary="Link this person to this organization.",
+            summary="Link {record} in your contacts.",
         ),  # fmt: skip
     ]

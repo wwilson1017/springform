@@ -5,11 +5,13 @@ from dataclasses import replace
 
 import pytest
 
+from backend.apps.todos import service as todos
 from backend.core import db as core_db
 from backend.core.agent import assembly, compaction, deferred, history, registry as tool_registry, startup
 from backend.core.agent.providers import fake
 from backend.core.agent.providers.fake import FakeProvider
 from backend.core.agent.spec import ROUTINE, ToolSpec
+from backend.core.contacts import api as contacts
 
 SCHEMA = {"type": "object", "properties": {}}
 
@@ -115,6 +117,58 @@ def test_write_tool_pends_and_approve_runs_once_with_db_args(login_as):
     assert of(resumed, "text")[0]["text"] == "Done." and resumed[-1]["type"] == "done"
     flat = json.dumps(assembly.assemble_messages(FakeProvider("fake"), cid))
     assert "Gizmo" in flat and "pending_user_approval" not in flat
+
+
+def calls_of(client, cid) -> list[dict]:
+    return [c for m in client.get(f"/api/agent/conversations/{cid}").json()["messages"] for c in m["tool_calls"]]
+
+
+def test_a_pending_card_carries_its_preview_and_reason_and_a_resolved_one_does_not(login_as):
+    a = login_as("member")
+    with core_db.transaction() as conn:
+        person = contacts.create_person_in(conn, a.principal, name="Ada Example")["id"]
+    evs, confirm = _propose(a, person_id=person)
+    assert confirm["why"] == "shared" and confirm["can_always_allow"] is True
+    assert confirm["preview"]["headline"] == "Create this widget."
+    assert [(f["label"], f["text"]) for f in confirm["preview"]["fields"]] == [
+        ("Name", "Gizmo"),
+        ("Person", "Ada Example"),
+    ]
+    [call] = calls_of(a, evs[0]["id"])
+    assert call["preview"] == confirm["preview"] and call["why"] == "shared"
+
+    out = a.post("/api/agent/confirm", json={"tool_run_id": confirm["tool_run_id"], "decision": "approve"}).json()
+    widget = widgets()[0]["id"]
+    assert out["record"] == {"title": "Gizmo", "url": f"/example/{widget}"}  # the widget, not the person
+    [call] = calls_of(a, evs[0]["id"])
+    assert call["preview"] is None and call["why"] is None
+
+    _, confirm = _propose(a, name="Sprocket")
+    out = a.post("/api/agent/confirm", json={"tool_run_id": confirm["tool_run_id"], "decision": "approve"}).json()
+    assert out["record"]["title"] == "Sprocket"
+
+
+def test_a_replayed_card_is_rebuilt_for_the_taint_and_access_now(login_as):
+    a, b = login_as("member"), login_as("member")
+    evs, confirm = _propose(a)
+    assert "preview" in confirm
+    stored = json.loads(
+        core_db.must(core_db.one("SELECT event FROM core_agent_turn_events WHERE event LIKE '%\"confirm\"%'"))["event"]
+    )
+    assert "preview" not in stored and "why" not in stored and "can_always_allow" not in stored  # never stored
+    history.mark_tainted(evs[0]["id"])
+    replayed = of(events(a.get(f"/api/agent/turns/{evs[0]['turn_id']}/events")), "confirm")[0]
+    assert (replayed["why"], replayed["can_always_allow"]) == ("outside_content", False)
+
+    item = todos.create_item(b.principal, "Order flour", visibility="team")["id"]
+    fake.script({"tool": "todos_update", "args": {"id": item, "star": True}}, "Waiting.")
+    evs = chat(a, message="star it", conversation_id=evs[0]["id"])  # tainted, so it asks
+    card = of(evs, "confirm")[0]
+    assert card["preview"]["headline"] == "Change the todo “Order flour”."
+    todos.update_item(b.principal, item, {"visibility": "private"})
+    replayed = of(events(a.get(f"/api/agent/turns/{evs[0]['turn_id']}/events")), "confirm")[0]
+    assert "Order flour" not in json.dumps(replayed)
+    assert replayed["preview"]["headline"] == "Change a todo you can't see."
 
 
 @pytest.mark.parametrize("change_summary", [False, True])

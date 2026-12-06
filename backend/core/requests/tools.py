@@ -102,6 +102,7 @@ def get_tools() -> list[ToolSpec]:
             enabled=human,
             untrusted_source=True,
             mcp_exposed=False,
+            summary="Search your app's requests on GitHub.",
             reads=lambda args, result: [],  # GitHub issue titles, no record
         ),
         ToolSpec(
@@ -117,7 +118,11 @@ def get_tools() -> list[ToolSpec]:
                     },
                     "app": {"type": "string", "description": "The app's slug (crm, todos, …) or 'core'"},
                     "kind": {"type": "string", "enum": ["bug", "feature"]},
-                    "description": {"type": "string", "maxLength": service.MAX_DESCRIPTION},
+                    "description": {
+                        "type": "string",
+                        "maxLength": service.MAX_DESCRIPTION,
+                        "contentMediaType": "text/markdown",
+                    },
                     "open_questions": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -131,7 +136,7 @@ def get_tools() -> list[ToolSpec]:
             handler=_file,
             enabled=_filing,
             mcp_exposed=False,
-            summary="File this request on GitHub.",
+            summary="Send this request to your app's developers on GitHub.",
             reads=lambda args, result: [],  # the new GitHub issue, no record
         ),
     ]

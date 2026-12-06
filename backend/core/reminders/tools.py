@@ -74,7 +74,7 @@ def get_tools() -> list[ToolSpec]:
             handler_in=_set,
             targets=lambda args: [],  # changes no record; create_in checks the record is readable
             enabled=human,
-            summary="Set this reminder.",
+            summary="Set this reminder for yourself.",
             reads=_reads,
         ),
         ToolSpec(

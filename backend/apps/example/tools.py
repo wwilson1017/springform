@@ -49,6 +49,7 @@ def get_tools() -> list[ToolSpec]:
                     "person_id": {"type": "integer"},
                 },
                 "required": ["name"],
+                "x-records": {"person_id": "core.person"},
             },
             writes=True,
             handler_in=_create,
