@@ -2,13 +2,14 @@
 
 import dataclasses
 import json
+from datetime import timedelta
 
 import pytest
 
 from backend.apps.crm import deals
 from backend.apps.todos import service as todos
 from backend.apps.todos.tools import REPEATS_NOTE
-from backend.core import db as core_db, entities
+from backend.core import clock, db as core_db, entities
 from backend.core.agent import assembly, change_lists, execute, history, registry
 from backend.core.agent.providers import fake
 from backend.core.agent.providers.fake import FakeProvider
@@ -352,7 +353,7 @@ def test_a_single_deal_edit_lists_its_changes_by_name_and_can_be_undone(login_as
     assert (got["value_cents"], got["person_id"]) == (100000, None)
 
 
-def test_undo_of_a_restore_archives_the_deal_again_with_its_reason(login_as):
+def test_undo_of_a_restore_archives_the_deal_again_with_its_reason(login_as, freeze):
     a = login_as("member")
     deal = deals.create(a.principal, {"title": "Example Bakery"})["id"]
     deals.archive(a.principal, deal, "a duplicate")
@@ -360,11 +361,42 @@ def test_undo_of_a_restore_archives_the_deal_again_with_its_reason(login_as):
     [card] = of(call(a, cid, "crm_restore_deal", {"deal_id": deal}), "confirm")
     assert card["preview"]["headline"] == "Bring the deal “Example Bakery” back from the archive."
     assert confirm(a, card["tool_run_id"])["status"] == "done"
-    assert core_db.one("SELECT archived_at FROM crm_deals WHERE id = ?", (deal,))["archived_at"] is None
+    restored = core_db.must(core_db.one("SELECT archived_at, updated_at FROM crm_deals WHERE id = ?", (deal,)))
+    assert restored["archived_at"] is None
+    freeze(clock.to_iso(clock.now() + timedelta(hours=1)))
     assert a.post(f"/api/agent/change-lists/{card['tool_run_id']}/undo").json()["reverted"] == 1
     back = core_db.must(core_db.one("SELECT * FROM crm_deals WHERE id = ?", (deal,)))
     assert back["archived_at"] is not None and back["archived_reason"] == "a duplicate"
     assert back["archived_by"] == a.principal.id
+    assert back["updated_at"] == restored["updated_at"]  # putting the archive back is not a touch
+
+
+def test_a_win_approved_on_another_day_than_its_card_is_refused(login_as, freeze):
+    freeze("2026-11-02T15:00:00Z")
+    a = login_as("member")
+    deal = deals.create(a.principal, {"title": "Example Bakery"})["id"]
+    [card] = of(call(a, tainted_chat(a), "crm_mark_deal_won", {"deal_id": deal}), "confirm")
+    rows = a.get(f"/api/agent/change-lists/{card['tool_run_id']}").json()["rows"]
+    assert {"closed_on"} <= {r["field"] for r in rows}
+    freeze("2026-11-03T15:00:00Z")  # the card's closed_on was yesterday's date
+    out = confirm(a, card["tool_run_id"])
+    assert (out["status"], out["error"]) == ("error", change_lists.CHANGED_BEFORE_APPLY)
+    assert deals.get(a.principal, deal)["stage"] != "won"
+
+
+def test_undo_never_hands_a_deal_back_to_a_deactivated_owner(login_as):
+    a, former = login_as("member"), login_as("member")
+    deal = deals.create(a.principal, {"title": "Example Bakery", "owner_user_id": former.principal.id})["id"]
+    [card] = of(
+        call(a, tainted_chat(a), "crm_update_deal", {"deal_id": deal, "owner_user_id": a.principal.id}), "confirm"
+    )
+    assert confirm(a, card["tool_run_id"])["status"] == "done"
+    with core_db.transaction() as conn:
+        conn.execute("UPDATE core_users SET is_active = 0 WHERE id = ?", (former.principal.id,))
+    undone = a.post(f"/api/agent/change-lists/{card['tool_run_id']}/undo").json()
+    assert undone["reverted"] == 0
+    assert [s["reason"] for s in undone["skipped"]] == ["owner_user_id: no such active user"]
+    assert deals.get(a.principal, deal)["owner_user_id"] == a.principal.id
 
 
 def test_completing_a_done_todo_is_refused_before_any_card(login_as):

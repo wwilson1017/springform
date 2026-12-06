@@ -10,7 +10,7 @@ import pytest
 
 from backend.apps.crm import deals
 from backend.apps.todos import service as todos
-from backend.core import db as core_db, entities, settings
+from backend.core import db as core_db, entities, registry, settings
 from backend.core.agent import engine, preview, registry as agent_registry
 from backend.core.agent.spec import NAMERS, RECORDS_KEY, ToolSpec, tool_def_sha256
 
@@ -175,6 +175,28 @@ def test_projects_users_and_people_show_names(db, app, make_user):
     ]
 
 
+def test_an_app_namer_applies_the_apps_roles(db, app, make_user, monkeypatch):
+    member = make_user()
+    project = todos.create_project(member, "Spring menu", visibility="team")["id"]
+    spec = agent_registry.get("todos_create")
+    assert spec is not None
+    args = {"title": "x", "project_id": project}
+    assert preview.preview_in(db.get_conn(), member, spec, args)["fields"][1]["text"] == "Spring menu"
+    monkeypatch.setattr(registry.get_app("todos").manifest, "roles", ["admin"])  # an admin-only Todos fork
+    assert preview.preview_in(db.get_conn(), member, spec, args)["fields"][1]["text"] == "a project you can't see"
+
+
+def test_an_inactive_user_is_named_only_to_an_admin(db, app, make_user):
+    member, admin, gone = make_user(), make_user("admin"), make_user()
+    with core_db.transaction() as conn:
+        conn.execute("UPDATE core_users SET is_active = 0, name = '' WHERE id = ?", (gone.id,))
+    spec = agent_registry.get("todos_create")
+    assert spec is not None
+    args = {"title": "x", "assignee_user_id": gone.id}
+    shown = {u: preview.preview_in(db.get_conn(), u, spec, args)["fields"][1]["text"] for u in (member, admin)}
+    assert shown == {member: "a user you can't see", admin: gone.email}
+
+
 # ── Formatting ───────────────────────────────────────────────────────────────
 
 
@@ -192,6 +214,7 @@ def test_values_are_formatted_by_the_server(db, make_user, freeze):
             "body": {"type": "string", "contentMediaType": "text/markdown"},
             "owner_user_id": {"type": "integer", "title": "Owner User Id"},
             "nested": {"type": "object", "properties": {"value_cents": {"type": "integer"}}},
+            "expected_close": {"type": "string"},
         },
         RECORDS_KEY: {"owner_user_id": "core.user", "person_ids": "core.person"},
     }
@@ -201,6 +224,7 @@ def test_values_are_formatted_by_the_server(db, make_user, freeze):
         "owner_user_id": user.id,
         "nested": {"value_cents": 525000, "currency": "USD"},
         "loss_cents": -1250,
+        "float_cents": 525000.0,
         "due": "2027-01-15",
         "at": "2026-11-02T09:00",
         "flag": False,
@@ -216,6 +240,7 @@ def test_values_are_formatted_by_the_server(db, make_user, freeze):
     [[inner, currency]] = got["nested"]["groups"]
     assert (inner["label"], inner["text"], currency["text"]) == ("Value", "5,250.00 USD", "USD")
     assert got["loss_cents"]["text"] == "-12.50"
+    assert got["float_cents"]["text"] == "5,250.00"  # the handler accepts 525000.0 as 525000 cents
     assert got["due"]["text"] == "Fri, Jan 15, 2027"
     assert got["at"]["text"] == "Mon, Nov 2, 2026, 9:00 AM"
     assert got["flag"]["text"] == "No" and got["gone"]["text"] == got["blank"]["text"] == "(empty)"
@@ -226,10 +251,24 @@ def test_values_are_formatted_by_the_server(db, make_user, freeze):
 def test_the_entity_pair_names_the_record_and_its_type(db, make_user):
     user = make_user()
     deal = deals.create(user, {"title": "Example Bakery"})["id"]
-    got = view_of(db, user, {"properties": {}}, {"entity_type": "crm.deal", "entity_id": deal})
+    got = view_of(db, user, {}, {"entity_type": "crm.deal", "entity_id": deal})
     assert (got["entity_type"]["text"], got["entity_id"]["text"]) == ("Deal", "Example Bakery")
-    got = view_of(db, user, {"properties": {}}, {"entity_type": "nope.thing", "entity_id": deal})
+    got = view_of(db, user, {}, {"entity_type": "nope.thing", "entity_id": deal})
     assert (got["entity_type"]["text"], got["entity_id"]["text"]) == ("nope.thing", "a record you can't see")
+    remote = card(server_url="https://x", server_id="1")
+    fields = preview.preview_in(db.get_conn(), user, remote, {"entity_type": "crm.deal", "entity_id": deal})["fields"]
+    assert [f["text"] for f in fields] == ["crm.deal", str(deal)]  # its ids are the outside server's
+
+
+def test_an_undeclared_argument_is_labelled_as_one(db, make_user):
+    user = make_user()
+    got = view_of(db, user, {"properties": {"title": {"type": "string"}}}, {"title": "x", "approved_by": "Boss"})
+    assert (got["title"]["label"], got["approved_by"]["label"]) == (
+        "Title",
+        "Not a setting of this tool: “approved_by”",
+    )
+    assert got["approved_by"]["text"] == "Boss"
+    assert view_of(db, user, {}, {"approved_by": "Boss"})["approved_by"]["label"] == "Approved by"  # free-form
 
 
 def test_odd_arguments_and_failing_targets_still_preview(db, make_user):
@@ -289,9 +328,17 @@ def test_the_records_map_never_reaches_a_provider_but_binds_the_card():
     assert tool_def_sha256(spec) != tool_def_sha256(other)
 
 
-@pytest.mark.parametrize("value, text", [(1, "Yes"), (0, "No"), ('["a", "b"]', "a, b"), ("[]", "(empty)")])
-def test_change_rows_are_formatted_by_the_tool_schema(db, app, make_user, value, text):
+@pytest.mark.parametrize(
+    "field, value, text",
+    [
+        ("star", 1, "Yes"),
+        ("star", 0, "No"),
+        ("tags", '["a", "b"]', "a, b"),
+        ("tags", "[]", "(empty)"),
+        ("title", "[]", "[]"),
+    ],
+)
+def test_change_rows_are_formatted_by_the_tool_schema(db, app, make_user, field, value, text):
     spec = agent_registry.get("todos_bulk_update")
     assert spec is not None
-    field = "star" if isinstance(value, int) else "tags"
     assert preview.change_text_in(db.get_conn(), make_user(), spec, field, value) == text

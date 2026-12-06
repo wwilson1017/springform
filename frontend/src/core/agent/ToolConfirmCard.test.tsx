@@ -58,13 +58,14 @@ describe('ToolConfirmCard', () => {
     expect(outside.textContent).not.toContain('41');
   });
 
-  it('shows list, Markdown and nested values in full', () => {
+  it('shows list, Markdown (as its literal source) and nested values in full', () => {
     const long = 'word '.repeat(400).trim();
+    const hidden = 'Visible.\n\n[x]: https://example.com "hidden when rendered"';
     const preview: ToolPreview = {
       headline: 'Add these todos.',
       fields: [
         { ...text('tags', 'Tags', ''), kind: 'list', items: ['one', 'two'] },
-        { ...text('notes', 'Notes', '## Heading\n\nBody text'), kind: 'markdown' },
+        { ...text('notes', 'Notes', hidden), kind: 'markdown' },
         {
           ...text('todos', 'Todos', ''),
           kind: 'group',
@@ -76,7 +77,8 @@ describe('ToolConfirmCard', () => {
     render(<ToolConfirmCard part={part({ preview })} onDecide={() => {}} />);
     expect(screen.getByText('one')).toBeTruthy();
     expect(screen.getByText('two')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Heading' })).toBeTruthy();
+    expect(screen.getByText('Notes').nextSibling?.textContent).toBe(hidden);
+    expect(screen.queryByRole('heading')).toBeNull();
     expect(screen.getByText('First')).toBeTruthy();
     expect(screen.getByText(long)).toBeTruthy(); // never shortened
     expect(screen.getByText('2.')).toBeTruthy();
@@ -130,12 +132,26 @@ describe('ToolConfirmCard', () => {
     expect(screen.getByText('Show the close date on the deal list')).toBeTruthy();
     expect(screen.getByText('Kind: feature')).toBeTruthy();
     expect(screen.getByText('App: crm')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Use case' })).toBeTruthy();
+    expect(screen.getByText(/## Use case/).textContent).toBe('## Use case\n\nI plan my week from the list.');
     expect(screen.getByText('Still to decide')).toBeTruthy();
     expect(screen.getByText('Highlight past dates?')).toBeTruthy();
     expect(screen.getByText(/Added for you when it's sent: your name, “via Ada” and the app version/)).toBeTruthy();
     expect(screen.getByText('Priority').nextSibling?.textContent).toBe('high');
     expect(screen.getByText('Goes outside the app')).toBeTruthy();
+  });
+
+  it('lists a core_request_file field of an unexpected shape instead of drawing it blank', () => {
+    const preview: ToolPreview = {
+      headline: "Send this request to your app's developers on GitHub.",
+      fields: [
+        text('title', 'Title', 'A title'),
+        { ...text('description', 'Description', ''), kind: 'group', groups: [[text('secret', 'Secret', 'Sent too')]] },
+      ],
+      records: [],
+    };
+    render(<ToolConfirmCard part={part({ tool: 'core_request_file', preview })} onDecide={() => {}} />);
+    expect(screen.getByText('Description')).toBeTruthy();
+    expect(screen.getByText('Secret').nextSibling?.textContent).toBe('Sent too');
   });
 
   it('without a preview shows the summary and the raw call, open', () => {

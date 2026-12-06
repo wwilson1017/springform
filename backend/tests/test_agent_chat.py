@@ -148,6 +148,16 @@ def test_a_pending_card_carries_its_preview_and_reason_and_a_resolved_one_does_n
     assert out["record"]["title"] == "Sprocket"
 
 
+def test_the_success_link_opens_the_person_created_not_the_organization_it_joined(login_as):
+    a = login_as("member")
+    with core_db.transaction() as conn:
+        org = contacts.create_organization_in(conn, a.principal, name="Example Bakery")["id"]
+    fake.script({"tool": "core_create_person", "args": {"name": "Ada Example", "organization_id": org}}, "Waiting.")
+    confirm = of(chat(a, message="add Ada"), "confirm")[0]
+    out = a.post("/api/agent/confirm", json={"tool_run_id": confirm["tool_run_id"], "decision": "approve"}).json()
+    assert out["record"]["title"] == "Ada Example" and out["record"]["url"].startswith("/people/")
+
+
 def test_a_replayed_card_is_rebuilt_for_the_taint_and_access_now(login_as):
     a, b = login_as("member"), login_as("member")
     evs, confirm = _propose(a)

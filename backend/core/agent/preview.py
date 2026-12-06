@@ -5,7 +5,8 @@ built by the server from the stored arguments and the tool's schema, never by th
 - `headline` is `spec.summary` with `{record}` replaced (str.replace) by the names of
   `spec.targets(args)`: `the deal “Title”` when `user` may read it, else `a deal you can't see`;
   several join as "A, B and C"; none, or targets raising, gives "a record".
-- `fields`: one Field per top-level key of `args` (schema property order, then extra keys):
+- `fields`: one Field per top-level key of `args` (schema property order, then extra keys, which a
+  local schema with `properties` labels `Not a setting of this tool: “key”`):
   {name, label, kind, text, items, groups}. A scalar is `text`; a string whose property has
   `contentMediaType: "text/markdown"` is `markdown`; a list of scalars is `list` (`items`); an object
   is a `group` of one entry, a list of objects a `group` with one entry per item; nested keys follow
@@ -14,11 +15,11 @@ built by the server from the stored arguments and the tool's schema, never by th
 
 Ids: a key is a record id only when the schema's top-level `x-records` maps that key name (at any
 depth, and in change-list rows) to an entity type or a `spec.NAMERS` key. An int shows the record's name
-(read-checked), a list of ints a list of names. Any object with a string `entity_type` and an int
-`entity_id` names that record, and `entity_type` shows the entity's label.
+(read-checked), a list of ints a list of names. In a local tool, any object with a string `entity_type`
+and an int `entity_id` names that record, and `entity_type` shows the entity's label.
 
-Formatting (`_text`, never truncated): None and "" -> "(empty)"; bool -> Yes/No; an int under a key
-ending `_cents` -> `5,250.00` (` USD` when the same object has a 3-letter `currency`); `YYYY-MM-DD` ->
+Formatting (`_text`, never truncated): None and "" -> "(empty)"; bool -> Yes/No; an int (or integral float) under
+a key ending `_cents` -> `5,250.00` (` USD` when the same object has a 3-letter `currency`); `YYYY-MM-DD` ->
 `Fri, Jan 15, 2027`; a date-time `clock.normalize` accepts -> install-local `Mon, Nov 2, 2026, 9:00 AM`;
 an `enum` value -> underscores as spaces; else str(value). Labels: the property's own `title` unless
 it is pydantic's automatic one, else the humanized name (`owner_user_id` -> "Owner"). A remote
@@ -35,6 +36,7 @@ from datetime import date
 from typing import Any
 
 from backend.core import clock, db, entities, localtime
+from backend.core.agent import history
 from backend.core.agent.spec import NAMERS, RECORDS_KEY, ToolSpec
 from backend.core.auth.deps import User
 from backend.core.errors import NotFound
@@ -48,9 +50,11 @@ _SUFFIXES = ("_user_id", "_ids", "_id", "_cents")
 
 
 def _user_names(user: User, conn: db.Conn, ids: list[int]) -> dict[int, str]:
-    """Members' names are visible to every member already (mentions, assignee pickers)."""
-    sql = "SELECT id, name, email FROM core_users WHERE role != 'system' AND id IN (SELECT value FROM json_each(?))"
-    return {r[0]: r[1] or r[2] for r in conn.execute(sql, (json.dumps(ids),))}
+    """The names every member already sees (timeline.mentionable_in: active, not system); an admin, who
+    sees the inactive-user directory, also gets inactive users."""
+    sql = """SELECT id, coalesce(nullif(trim(name), ''), email) FROM core_users
+              WHERE role != 'system' AND (is_active = 1 OR ?) AND id IN (SELECT value FROM json_each(?))"""
+    return dict(conn.execute(sql, (user.role == "admin", json.dumps(ids))).fetchall())
 
 
 NAMERS["core.user"] = ("user", _user_names)
@@ -60,7 +64,7 @@ def names_in(conn: db.Conn, user: User, entity_type: str, ids: list[int]):
     """(label, {id: title} of the readable ids, url function or None) for one record type."""
     if entity_type in NAMERS:
         label, names_fn = NAMERS[entity_type]
-        return label, names_fn(user, conn, ids), None
+        return label, names_fn(user, conn, ids) if history.app_allows(user, entity_type) else {}, None
     try:
         entity = entities.get(entity_type)
     except NotFound:
@@ -130,8 +134,8 @@ def _text(key: str, value, prop: dict, siblings: dict) -> str:
         return EMPTY
     if isinstance(value, bool):
         return "Yes" if value else "No"
-    if key.endswith("_cents") and _is_int(value):
-        return _money(value, siblings.get("currency"))
+    if key.endswith("_cents") and (_is_int(value) or isinstance(value, float) and value.is_integer()):
+        return _money(int(value), siblings.get("currency"))  # 525000.0 is accepted as 525000 cents
     if isinstance(value, str):
         if value in (prop.get("enum") or []):
             return value.replace("_", " ")
@@ -193,26 +197,30 @@ class _View:
     def text(self, key: str, value, prop: dict, siblings: dict) -> str:
         """One scalar as the card shows it, record ids as names."""
         entity_type = self.records.get(key)
-        if key == "entity_id" and isinstance(siblings.get("entity_type"), str):
+        pair = self.titles  # a remote tool's entity_type/entity_id name its own records, not ours
+        if pair and key == "entity_id" and isinstance(siblings.get("entity_type"), str):
             entity_type = siblings["entity_type"]
         if entity_type and _is_int(value):
             return self.shown_name(entity_type, value)
-        if key == "entity_type" and isinstance(value, str) and _is_int(siblings.get("entity_id")):
+        if pair and key == "entity_type" and isinstance(value, str) and _is_int(siblings.get("entity_id")):
             return _type_label(value, False) if value in NAMERS or registered(value) else value
         if prop.get("type") == "boolean" and value in (0, 1) and not isinstance(value, bool):
             return "Yes" if value else "No"  # a change-log row stores a boolean as 0/1
         return _text(key, value, prop, siblings)
 
     def fields(self, schema: dict, args: dict) -> list[dict]:
-        props = self.resolve(schema).get("properties") or {}
+        schema = self.resolve(schema)
+        props = schema.get("properties") or {}
+        # A key a local schema does not declare is shown, under a label saying so, never as a setting.
+        strict = self.titles and isinstance(schema.get("properties"), dict)
         order = [k for k in props if k in args] + [k for k in args if k not in props]
-        return [self.field(k, args[k], props.get(k, {}), args) for k in order]
+        return [self.field(k, args[k], props.get(k, {}), args, strict and k not in props) for k in order]
 
-    def field(self, key: str, value, prop, siblings: dict) -> dict:
+    def field(self, key: str, value, prop, siblings: dict, undeclared: bool = False) -> dict:
         prop = self.resolve(prop)
         out: dict[str, Any] = {
             "name": key,
-            "label": self.label(key, prop),
+            "label": f"Not a setting of this tool: “{key}”" if undeclared else self.label(key, prop),
             "kind": "text",
             "text": "",
             "items": [],
@@ -309,7 +317,7 @@ def change_text_in(conn: db.Conn, user: User, spec: ToolSpec | None, field: str,
     # simplification: a changed entity_type/entity_id pair, and derived id columns no argument names, show
     # stored values; upgrade: column hints on Entity.
     view, prop = _View(conn, user, spec), _change_prop(spec, field)
-    if isinstance(value, str) and value.startswith("["):
+    if isinstance(value, str) and value.startswith("[") and prop.get("type") == "array":  # stored as JSON text
         try:
             items = json.loads(value)
         except ValueError:

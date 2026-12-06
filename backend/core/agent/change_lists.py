@@ -74,8 +74,14 @@ def stage(rows: list[dict], notes: list[str], mark: int, **run) -> int:
 
 
 def _shape(rows: list[dict]) -> list[tuple]:
-    # new values are not compared: a derived stamp such as completed_at differs by the clock
-    return sorted((r["entity_type"], r["entity_id"], r["field"], json.dumps(r["old"], sort_keys=True)) for r in rows)
+    """What must match between the staged and applied rows: old values, and new values except a derived
+    stamp (a field ending `_at`, such as completed_at), which differs by the clock. A business date the
+    clock decides (a win's closed_on approved after midnight) is compared, so it cannot change unseen."""
+    return sorted(
+        (r["entity_type"], r["entity_id"], r["field"], json.dumps(r["old"], sort_keys=True))
+        + (() if r["field"].endswith("_at") else (json.dumps(r["new"], sort_keys=True),))
+        for r in rows
+    )
 
 
 def record_applied_in(conn: db.Conn, run_id: int, user_id: int, mark: int, result) -> None:

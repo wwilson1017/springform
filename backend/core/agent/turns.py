@@ -96,6 +96,8 @@ class TurnRunner:
             return
         row = await in_thread(history.compaction_state, cid)
         s.tainted = bool(row and row["tainted"]) or assembly.has_untrusted(s.messages)
+        if s.tainted and not (row and row["tainted"]):  # stored, so cards and confirm see the taint dispatch does
+            await in_thread(history.mark_tainted, cid)
         query = _last_user_text(s.messages)
 
         from backend.core import registry as app_registry  # imports this package; resolve at call time

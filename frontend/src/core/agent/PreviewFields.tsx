@@ -1,20 +1,16 @@
 import { useState } from 'react';
-import { MarkdownContent } from '../../shared/MarkdownContent';
 import { pretty } from './chatModel';
 import type { PreviewField, Why } from './types';
 
 /** Long values scroll inside their box; nothing on a card is ever cut short. */
 const SCROLL = 'max-h-48 overflow-auto';
 
-/** One argument's value as the server formatted it. */
+/**
+ * One argument's value as the server formatted it. Markdown shows as its literal source: rendering
+ * can hide text (an unused reference definition, a link's target) that would still be stored.
+ */
 export function FieldValue({ field }: { field: PreviewField }) {
   switch (field.kind) {
-    case 'markdown':
-      return (
-        <div className={`${SCROLL} break-words`}>
-          <MarkdownContent content={field.text} />
-        </div>
-      );
     case 'list':
       return (
         <ul className={`${SCROLL} m-0 pl-4`}>

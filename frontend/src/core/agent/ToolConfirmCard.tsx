@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import { Link } from 'react-router';
-import { MarkdownContent } from '../../shared/MarkdownContent';
 import { ChangeListView } from './ChangeListView';
 import type { ToolPart } from './chatModel';
 import { outcomeText, type ConfirmState, type DecideOptions, type Decision } from './confirmState';
@@ -159,18 +158,21 @@ export function ToolConfirmCard({
   );
 }
 
-const field = (fields: PreviewField[], name: string) => fields.find((f) => f.name === name);
+/** The named field when its value has one of the expected kinds (a model can send any JSON). */
+const field = (fields: PreviewField[], name: string, kinds: PreviewField['kind'][] = ['text']) =>
+  fields.find((f) => f.name === name && kinds.includes(f.kind));
 
 /**
  * `core_request_file` drawn as the GitHub issue it becomes. Fields it does not place itself
- * (anything beyond title, kind, app, description and open questions) still show in a field list.
+ * (anything beyond title, kind, app, description and open questions, or one of those with an
+ * unexpected shape) still show in a field list.
  */
 function RequestFileBody({ fields, agentName }: { fields: PreviewField[]; agentName: string }) {
   const title = field(fields, 'title');
-  const description = field(fields, 'description');
-  const questions = field(fields, 'open_questions');
+  const description = field(fields, 'description', ['text', 'markdown']);
+  const questions = field(fields, 'open_questions', ['list']);
   const badges = ['kind', 'app'].flatMap((n) => field(fields, n) ?? []);
-  const placed = new Set([title, description, ...badges, questions?.kind === 'list' ? questions : undefined]);
+  const placed = new Set([title, description, ...badges, questions]);
   const rest = fields.filter((f) => !placed.has(f));
   return (
     <>
@@ -189,11 +191,9 @@ function RequestFileBody({ fields, agentName }: { fields: PreviewField[]; agentN
           </div>
         </div>
         {description && (
-          <div className="max-h-72 overflow-auto break-words px-3 py-2">
-            <MarkdownContent content={description.text} />
-          </div>
+          <div className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2">{description.text}</div>
         )}
-        {questions?.kind === 'list' && (
+        {questions && (
           <div className="px-3 pb-2">
             <p className="m-0 font-semibold">Still to decide</p>
             <FieldValue field={questions} />
