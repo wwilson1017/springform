@@ -15,11 +15,13 @@ test('Whisk answers, proposes a write, and runs it on Approve', async ({ admin }
   await input.fill(`/tool example_create_widget ${JSON.stringify({ name })}`);
   await input.press('Enter');
   const card = page.getByTestId('tool-confirm-card');
-  await expect(card).toContainText('Needs your approval');
-  await expect(card).toContainText('example_create_widget');
+  await expect(card).toContainText('Whisk needs your OK');
   await expect(card).toContainText('Create this widget.');
   await expect(card).not.toContainText('optionally linked to a person');
   await expect(card).toContainText(name);
+  await expect(card.getByText('example_create_widget')).toBeHidden();
+  await card.getByText('Show details').click();
+  await expect(card.getByText('example_create_widget')).toBeVisible();
   expect((await api.get<Array<{ name: string }>>('/api/example/widgets')).map((w) => w.name)).not.toContain(name);
 
   await card.getByRole('button', { name: 'Approve' }).click();

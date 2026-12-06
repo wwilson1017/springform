@@ -1,7 +1,11 @@
 import { useCallback, useState } from 'react';
+import { Link } from 'react-router';
+import { MarkdownContent } from '../../shared/MarkdownContent';
 import { ChangeListView } from './ChangeListView';
-import { pretty, type ToolPart } from './chatModel';
+import type { ToolPart } from './chatModel';
 import { outcomeText, type ConfirmState, type DecideOptions, type Decision } from './confirmState';
+import { AlwaysAllowBox, CardDetails, FieldList, FieldValue, OutsideNotice, ReasonBox, WhyChip } from './PreviewFields';
+import type { PreviewField } from './types';
 import { useAgentName } from './useAgentName';
 
 const TONE: Record<string, string> = {
@@ -25,18 +29,21 @@ const OUTCOME_TEXT_COLOR: Record<string, string> = {
 
 const TITLE: Record<string, string> = {
   done: 'Done',
-  error: 'Failed',
-  uncertain: 'Outcome unknown',
-  stale: 'Not run: out of date',
-  denied: 'Denied',
+  error: "That didn't work",
+  uncertain: 'Not sure it happened',
+  stale: 'Nothing ran',
+  denied: 'You said no',
   already_resolved: 'Already handled',
 };
 
 /**
- * The approval card for a write Whisk proposed (`confirm` event, or a pending run in a saved
- * thread). Shows the tool, summary and full args; Approve and Deny go to POST /api/agent/confirm, and the
- * server's answer is what the card shows. Deny may carry a reason the model is told; Approve may
- * save an "Always allow" rule when the server offered one (`canAlwaysAllow`).
+ * The approval card for a call the agent proposed (`confirm` event, or a pending run in a saved
+ * thread). It shows what the server built (agent.md §6, card previews): a plain sentence, every
+ * argument as a labelled value and, for a change list, "was → will be". The tool name and exact
+ * arguments sit under a closed "Show details"; without a preview the raw arguments show instead.
+ * Approve and Deny go to POST /api/agent/confirm, and the server's answer is what the card shows.
+ * Deny may carry a reason the model is told; Approve may save an "Always allow" rule when the
+ * server offered one (`canAlwaysAllow`).
  */
 export function ToolConfirmCard({
   part,
@@ -55,24 +62,40 @@ export function ToolConfirmCard({
   const state = part.confirm;
   const key = state.phase === 'resolved' ? state.outcome : 'pending';
   const changeList = part.changeList && part.runId != null;
+  const { preview } = part;
+  const headline = preview?.headline || part.summary;
+  const details = (
+    <CardDetails
+      tool={part.tool}
+      args={part.args}
+      result={state.phase === 'resolved' ? state.result : undefined}
+      error={state.phase === 'resolved' ? state.error : undefined}
+      pending={state.phase !== 'resolved'}
+      open={!preview}
+    />
+  );
   return (
     <div className={`rounded-md border border-solid p-3 ${TONE[key]}`} data-testid="tool-confirm-card">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <span
           className={`text-xs font-semibold uppercase tracking-wider ${state.phase === 'resolved' ? OUTCOME_TEXT_COLOR[key] : 'text-sf-amber-text'}`}
         >
-          {state.phase === 'resolved' ? TITLE[key] : 'Needs your approval'}
+          {state.phase === 'resolved' ? TITLE[key] : `${agentName} needs your OK`}
         </span>
-        <code className="break-all font-mono text-xs text-sf-ink-soft">{part.tool}</code>
+        {state.phase !== 'resolved' && <WhyChip why={part.why} />}
       </div>
-      {part.summary && <p className="mb-0 mt-1.5 text-sm text-sf-ink">{part.summary}</p>}
-      {changeList ? (
-        <ChangeListView key={key} runId={part.runId!} onReady={onReady} />
+      {headline && <p className="mb-0 mt-1.5 text-base font-semibold leading-snug text-sf-ink">{headline}</p>}
+      {preview ? (
+        part.tool === 'core_request_file' ? (
+          <RequestFileBody fields={preview.fields} agentName={agentName} />
+        ) : (
+          <FieldList fields={preview.fields} />
+        )
       ) : (
-        <pre className="mb-0 mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded bg-sf-card p-2 font-mono text-xs text-sf-ink-mute">
-          {pretty(part.args ?? {})}
-        </pre>
+        details
       )}
+      {changeList && <ChangeListView key={key} runId={part.runId!} onReady={onReady} />}
+      {state.phase !== 'resolved' && part.why === 'outside_content' && <OutsideNotice agentName={agentName} />}
 
       {state.phase !== 'resolved' && (
         <>
@@ -100,44 +123,88 @@ export function ToolConfirmCard({
             </button>
           </div>
           <div className="mt-2 flex flex-col gap-2">
-            <input
-              type="text"
-              maxLength={500}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
+            <ReasonBox
+              agentName={agentName}
+              reason={reason}
+              onChange={setReason}
               disabled={disabled || state.phase === 'sending'}
-              aria-label="Reason for denying (optional)"
-              placeholder="Reason for denying (optional)"
-              className="w-full rounded border border-solid border-sf-line bg-sf-card px-2 py-1 text-sm text-sf-ink"
             />
             {part.canAlwaysAllow && (
-              <label className="flex items-center gap-2 text-sm text-sf-ink-mute">
-                <input
-                  type="checkbox"
-                  checked={alwaysAllow}
-                  onChange={(e) => setAlwaysAllow(e.target.checked)}
-                  disabled={disabled || state.phase === 'sending'}
-                />
-                Always allow <code className="font-mono text-xs">{part.tool}</code> in my chats with {agentName}
-              </label>
+              <AlwaysAllowBox
+                agentName={agentName}
+                checked={alwaysAllow}
+                onChange={setAlwaysAllow}
+                disabled={disabled || state.phase === 'sending'}
+              />
             )}
           </div>
         </>
       )}
 
       {state.phase === 'resolved' && (
-        <>
-          <p className={`mb-0 mt-2 text-sm ${OUTCOME_TEXT_COLOR[key]}`}>{outcomeText(state)}</p>
-          {state.outcome === 'done' && state.result !== undefined && !changeList && (
-            <details className="mt-2" open>
-              <summary className="cursor-pointer text-xs text-sf-ink-dim">Result</summary>
-              <pre className="mb-0 mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded bg-sf-card p-2 font-mono text-xs text-sf-ink-mute">
-                {pretty(state.result)}
-              </pre>
-            </details>
+        <p className={`mb-0 mt-2 text-sm ${OUTCOME_TEXT_COLOR[key]}`}>
+          {outcomeText(state, { agentName, reason: reason.trim(), outside: part.why === 'outside' })}
+          {state.outcome === 'done' && state.record && (
+            <>
+              {' '}
+              <Link to={state.record.url} className="text-sf-accent-text underline">
+                Open {state.record.title}
+              </Link>
+            </>
           )}
-        </>
+        </p>
       )}
+      {preview && details}
     </div>
+  );
+}
+
+const field = (fields: PreviewField[], name: string) => fields.find((f) => f.name === name);
+
+/**
+ * `core_request_file` drawn as the GitHub issue it becomes. Fields it does not place itself
+ * (anything beyond title, kind, app, description and open questions) still show in a field list.
+ */
+function RequestFileBody({ fields, agentName }: { fields: PreviewField[]; agentName: string }) {
+  const title = field(fields, 'title');
+  const description = field(fields, 'description');
+  const questions = field(fields, 'open_questions');
+  const badges = ['kind', 'app'].flatMap((n) => field(fields, n) ?? []);
+  const placed = new Set([title, description, ...badges, questions?.kind === 'list' ? questions : undefined]);
+  const rest = fields.filter((f) => !placed.has(f));
+  return (
+    <>
+      <div className="mt-2.5 overflow-hidden rounded-md border border-solid border-sf-line bg-sf-card text-sm text-sf-ink">
+        <div className="border-0 border-b border-solid border-sf-line px-3 py-2.5">
+          {title && <p className="m-0 whitespace-pre-wrap break-words text-base font-semibold">{title.text}</p>}
+          <div className="mt-1 flex flex-wrap gap-1">
+            {badges.map((b) => (
+              <span
+                key={b.name}
+                className="rounded-full border border-solid border-sf-line-strong px-2 text-xs text-sf-ink-soft"
+              >
+                {b.label}: {b.text}
+              </span>
+            ))}
+          </div>
+        </div>
+        {description && (
+          <div className="max-h-72 overflow-auto break-words px-3 py-2">
+            <MarkdownContent content={description.text} />
+          </div>
+        )}
+        {questions?.kind === 'list' && (
+          <div className="px-3 pb-2">
+            <p className="m-0 font-semibold">Still to decide</p>
+            <FieldValue field={questions} />
+          </div>
+        )}
+        <div className="border-0 border-t border-solid border-sf-line bg-sf-raised px-3 py-2 text-xs text-sf-ink-dim">
+          Added for you when it's sent: your name, “via {agentName}” and the app version. It goes on GitHub and can't be
+          unsent from here.
+        </div>
+      </div>
+      <FieldList fields={rest} />
+    </>
   );
 }

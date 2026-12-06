@@ -5,12 +5,24 @@ import type { ChangeList } from './types';
 
 const SHOWN = 20;
 
-const value = (v: unknown) =>
-  v === null || v === undefined || v === '' ? '—' : typeof v === 'string' ? v : JSON.stringify(v);
+type Row = ChangeList['rows'][number];
+
+/** Consecutive rows of one record together (the server lists a record's rows side by side). */
+function byRecord(rows: Row[]): Row[][] {
+  const out: Row[][] = [];
+  for (const r of rows) {
+    const last = out[out.length - 1];
+    if (last && last[0].entity_type === r.entity_type && last[0].entity_id === r.entity_id) last.push(r);
+    else out.push([r]);
+  }
+  return out;
+}
 
 /**
- * The changes of one bulk run as the server read them (GET /api/agent/change-lists/{runId}):
- * "title · field: old → new", what the tool said beyond them, and, once applied, an Undo that
+ * The changes of one run as the server read them (GET /api/agent/change-lists/{runId}): each
+ * field's label with its old value struck through and the new one in bold (texts the server
+ * formatted), under the record's title when several records change, what the tool said beyond
+ * them, and, once applied, an Undo that
  * puts back every record nobody edited since. The parent remounts it (a `key`) when the run's
  * status changes, so a staged list reads again once applied. `onReady` fires when the list loaded.
  */
@@ -55,13 +67,21 @@ export function ChangeListView({ runId, onReady }: { runId: number; onReady?: ()
           ))}
         </ul>
       )}
-      <ul className="mb-0 mt-1 max-h-72 list-none overflow-auto rounded bg-sf-card p-2 font-mono text-xs text-sf-ink-mute">
-        {rows.map((r, i) => (
-          <li key={i} className="break-all">
-            {r.title} · {r.field}: {value(r.old)} → {value(r.new)}
-          </li>
+      <div className="mt-1 max-h-72 overflow-auto rounded-md border border-solid border-sf-line bg-sf-card px-2.5 py-1.5">
+        {byRecord(rows).map((group, g) => (
+          <div key={g} className={g ? 'mt-2' : undefined}>
+            {records > 1 && <p className="m-0 font-semibold text-sf-ink">{group[0].title}</p>}
+            <ul className="m-0 list-none p-0">
+              {group.map((r, i) => (
+                <li key={i} className="whitespace-pre-wrap break-words py-0.5 text-sf-ink">
+                  <span className="text-sf-ink-dim">{r.label}:</span> <s className="text-sf-ink-dim">{r.old_text}</s> →{' '}
+                  <strong>{r.new_text}</strong>
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
-      </ul>
+      </div>
       {!all && data.rows.length > SHOWN && (
         <button
           type="button"
