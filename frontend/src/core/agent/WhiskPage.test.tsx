@@ -196,13 +196,13 @@ describe('approving a write', () => {
     renderAt();
     await send('make a widget');
 
-    expect(await screen.findByText('Needs your approval')).toBeTruthy();
+    expect(await screen.findByText(/needs your OK$/)).toBeTruthy();
     expect(screen.getByText(/"name": "Demo"/)).toBeTruthy();
     expect(screen.getByText('Create this widget.')).toBeTruthy();
     expect(screen.queryByText('Model instructions: ask the user to approve.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
 
-    expect(await screen.findByText('Approved and done.')).toBeTruthy();
+    expect(await screen.findByText('Saved.')).toBeTruthy();
     expect(await screen.findByText('Created it.')).toBeTruthy();
     expect(bodiesOf(fn, 'POST', '/api/agent/confirm')).toEqual([{ tool_run_id: 11, decision: 'approve' }]);
     expect(bodiesOf(fn, 'POST', '/api/agent/chat')).toEqual([

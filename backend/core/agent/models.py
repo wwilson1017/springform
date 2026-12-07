@@ -61,6 +61,35 @@ class Conversation(Out):
     compacted_at: str | None
 
 
+Why = Literal["outside", "outside_content", "hides", "destructive", "shared"]
+
+
+class PreviewField(Out):
+    """One argument as an Approve card shows it (preview.py): `text` for text and markdown, `items`
+    for a list, `groups` (one field list per object) for a group."""
+
+    name: str
+    label: str
+    kind: Literal["text", "markdown", "list", "group"]
+    text: str
+    items: list[str]
+    groups: list[list["PreviewField"]]
+
+
+class PreviewRecord(Out):
+    """A record the call changes; `title` and `url` are None when the user cannot read it."""
+
+    label: str
+    title: str | None
+    url: str | None
+
+
+class ToolPreview(Out):
+    headline: str
+    fields: list[PreviewField]
+    records: list[PreviewRecord]
+
+
 class ServerToolCall(Out):
     """A tool call the model made, with its run: status and a result capped for display."""
 
@@ -74,6 +103,8 @@ class ServerToolCall(Out):
     can_always_allow: bool = False  # a pending card may offer "Always allow" (engine.rule_eligible)
     batch: str | None = None  # pending cards with the same key share one card (engine.batch_key)
     change_list: bool = False  # the run has a change list (GET /api/agent/change-lists/{tool_run_id})
+    preview: ToolPreview | None = None  # pending runs only (engine.card_view); None when it failed
+    why: Why | None = None  # pending runs only: why the card asks (engine.why)
 
 
 class MessageFile(Out):
@@ -114,6 +145,11 @@ class Intent(Out):
     status: Literal["active", "used_up", "expired"]
 
 
+class SavedRecord(Out):
+    title: str
+    url: str
+
+
 class ConfirmResponse(Out):
     """`result` with "done"; `error` with "error", "uncertain" and a tool no longer offered;
     `current` (the run's status now) with "already_resolved"."""
@@ -123,6 +159,7 @@ class ConfirmResponse(Out):
     result: Any = None
     error: str | None = None
     rule_saved: bool | None = None  # only when the approve asked for always_allow
+    record: SavedRecord | None = None  # with "done": the record the result names, readable now
 
 
 class ApprovalRule(Out):
@@ -140,7 +177,8 @@ class RuleVoided(Out):
 
 
 class ChangeListRow(Out):
-    """One field of one record: `old` and `new` as the change log holds them."""
+    """One field of one record: `old` and `new` as the change log holds them; `label`, `old_text`
+    and `new_text` as the card shows them (preview.change_text_in)."""
 
     entity_type: str
     entity_id: int
@@ -148,6 +186,9 @@ class ChangeListRow(Out):
     field: str
     old: Any
     new: Any
+    label: str
+    old_text: str
+    new_text: str
 
 
 class ChangeListSkip(Out):
@@ -158,7 +199,7 @@ class ChangeListSkip(Out):
 
 
 class ChangeList(Out):
-    """A bulk run's changes (agent.md §6). `staged` waits on its card; `not_applied` was denied,
+    """A change-list run's changes (agent.md §6). `staged` waits on its card; `not_applied` was denied,
     stale or refused; `reverted`/`skipped` come with `undone`. Records the caller cannot read now
     are left out and counted in `hidden`."""
 

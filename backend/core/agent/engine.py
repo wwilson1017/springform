@@ -20,8 +20,8 @@ import json
 import logging
 import math
 
-from backend.core import db
-from backend.core.agent import approval_rules, execute, history, registry as tool_registry
+from backend.core import db, entities
+from backend.core.agent import approval_rules, execute, history, preview, registry as tool_registry
 from backend.core.agent.spec import ROUTINE, ToolSpec, tool_def_sha256
 from backend.core.auth.deps import User
 from backend.core.errors import Forbidden, NotFound
@@ -102,9 +102,33 @@ def batch_key(spec: ToolSpec, args: dict, message_id: int | None) -> str | None:
     return json.dumps([message_id, spec.name, sorted(args)])
 
 
-def card_extras(spec: ToolSpec, args: dict, tainted: bool, message_id: int | None) -> dict:
-    """What an Approve card needs beyond the run, on the `confirm` event and the conversation read."""
-    return {"can_always_allow": rule_eligible(spec, args, tainted), "batch": batch_key(spec, args, message_id)}
+def why(spec: ToolSpec, args: dict, tainted: bool) -> str:
+    """The reason a card asks, first match wins: the conversation read outside content (it changes what
+    to check, and is why no always-allow is offered), the call reaches outside the install, it discards
+    data, it takes a record out of view (or `hides_when` raised), else it changes shared data."""
+    if tainted:
+        return "outside_content"
+    if spec.external_effect or spec.remote or not spec.writes:
+        return "outside"
+    if spec.destructive:
+        return "destructive"
+    try:
+        hides = bool(spec.hides_when and spec.hides_when(args))
+    except Exception:
+        hides = True
+    return "hides" if hides else "shared"
+
+
+def card_view(user: User, spec: ToolSpec, args: dict, tainted: bool, message_id: int | None) -> dict:
+    """What a pending Approve card needs beyond the run, computed each time it is delivered (the
+    `confirm` event, live or replayed, and the conversation read) and never stored, so names are
+    read-checked and the taint is current."""
+    return {
+        "can_always_allow": rule_eligible(spec, args, tainted),
+        "batch": batch_key(spec, args, message_id),
+        "why": why(spec, args, tainted),
+        "preview": preview.preview(user, spec, args),
+    }
 
 
 # ── Confirmation ──────────────────────────────────────────────────────────────
@@ -167,13 +191,41 @@ def confirm(
     if out["tainted"]:
         history.mark_tainted(run["conversation_id"])
     if out["status"] == "done":
-        done = {"status": "done", "result": out["result"]}
+        done = {"status": "done", "result": out["result"], "record": _record(user, spec, args, out["result"])}
         return (
             {**done, "rule_saved": wanted and _save_rule(user, db.must(conv)["agent_id"], spec)}
             if always_allow
             else done
         )
     return {"status": out["status"], "error": out["error"]}
+
+
+def _record(user: User, spec: ToolSpec, args: dict, result) -> dict | None:
+    """The record the success line links to: of the records the result names (`reads`; `targets` for a
+    tool without) that are registered entities `user` can read now, the first the call did not already
+    target (the person just created, not the organization it joined), else the first. A change-list run
+    links only its one target: of several, some may have been left as they were."""
+    try:
+        targets = [(str(t), int(i)) for t, i in spec.targets(args)] if spec.targets else []
+        if spec.change_list and len(set(targets)) != 1:
+            return None
+        named = (
+            targets
+            if spec.change_list
+            else [(str(t), int(i)) for t, i in spec.reads(args, result)]
+            if spec.reads
+            else targets
+        )
+        named.sort(key=lambda r: r in targets)  # stable: new records first, each group in its order
+        for entity_type, record_id in named:
+            if not preview.registered(entity_type):
+                continue
+            title = entities.titles_for(user, db.get_conn(), entity_type, [int(record_id)]).get(int(record_id))
+            if title is not None:
+                return {"title": title, "url": entities.url_for(entity_type, int(record_id))}
+    except Exception:
+        logger.warning("could not name the record %s saved", spec.name, exc_info=True)
+    return None
 
 
 def _save_rule(user: User, agent_id: int, spec: ToolSpec) -> bool:

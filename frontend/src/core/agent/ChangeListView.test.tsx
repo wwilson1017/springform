@@ -11,9 +11,14 @@ const row = (id: number, title: string) => ({
   entity_id: id,
   title,
   field: 'visibility',
+  label: 'Visibility',
   old: 'team',
   new: 'private',
+  old_text: 'Team',
+  new_text: 'Private',
 });
+/** A row's text as the card shows it, and its struck old and bold new parts. */
+const rowOf = (text: string) => screen.getByText((_, el) => el?.tagName === 'LI' && el.textContent === text);
 const LIST = {
   tool_run_id: 7,
   status: 'applied',
@@ -33,14 +38,20 @@ const UNDONE = {
 };
 
 describe('ChangeListView', () => {
-  it('lists old → new with the notes, and Undo shows what was put back and what was left', async () => {
+  it('lists labelled rows under each record, old struck and new bold, then Undo shows what was put back', async () => {
     const fetchMock = mockFetch({
       'GET /api/agent/change-lists/7': { body: LIST },
       'POST /api/agent/change-lists/7/undo': { body: UNDONE },
     });
     render(<ChangeListView runId={7} />);
     expect(await screen.findByText('2 changes on 2 records')).toBeTruthy();
-    expect(screen.getByText('Order flour · visibility: team → private')).toBeTruthy();
+    expect(screen.getByText('Order flour')).toBeTruthy(); // two records: each heads its rows
+    expect(screen.getByText('Call the plumber')).toBeTruthy();
+    const li = screen.getAllByText((_, el) => el?.tagName === 'LI' && el.textContent === 'Visibility: Team → Private');
+    expect(li).toHaveLength(2);
+    expect(li[0].querySelector('s')?.textContent).toBe('Team');
+    expect(li[0].querySelector('strong')?.textContent).toBe('Private');
+    expect(li[0].className).not.toContain('font-mono');
     expect(screen.getByText(/repeating todos/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Undone: 1 put back.')).toBeTruthy();
@@ -53,10 +64,26 @@ describe('ChangeListView', () => {
     const rows = Array.from({ length: 25 }, (_, i) => row(i + 1, `Todo ${i + 1}`));
     mockFetch({ 'GET /api/agent/change-lists/7': { body: { ...LIST, rows, notes: [] } } });
     render(<ChangeListView runId={7} />);
-    expect(await screen.findByText('Todo 20 · visibility: team → private')).toBeTruthy();
-    expect(screen.queryByText('Todo 21 · visibility: team → private')).toBeNull();
+    expect(await screen.findByText('Todo 20')).toBeTruthy();
+    expect(screen.queryByText('Todo 21')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show all 25' }));
-    expect(screen.getByText('Todo 25 · visibility: team → private')).toBeTruthy();
+    expect(screen.getByText('Todo 25')).toBeTruthy();
+  });
+
+  it('names the record even when every row is on the same one', async () => {
+    const one = {
+      ...row(1, 'Order flour'),
+      field: 'title',
+      label: 'Title',
+      old_text: 'Flour',
+      new_text: 'Order flour',
+    };
+    mockFetch({ 'GET /api/agent/change-lists/7': { body: { ...LIST, rows: [row(1, 'Order flour'), one] } } });
+    render(<ChangeListView runId={7} />);
+    expect(await screen.findByText('2 changes on 1 record')).toBeTruthy();
+    expect(rowOf('Visibility: Team → Private')).toBeTruthy();
+    expect(rowOf('Title: Flour → Order flour')).toBeTruthy();
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Order flour')).toBeTruthy();
   });
 
   it('keeps the Undo button with the reason when the server refuses', async () => {

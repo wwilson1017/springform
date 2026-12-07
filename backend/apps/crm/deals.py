@@ -436,15 +436,21 @@ def mark_lost(user: User, deal_id: int, reason: str = "") -> dict:
         return mark_lost_in(conn, user, deal_id, reason)
 
 
+_REVERTED = ("lost_reason", "archived_at", "archived_by", "archived_reason")
+
+
 def revert_in(conn: db.Conn, user: User, deal_id: int, old: dict, new: dict) -> None:
     """Undo of a Whisk change list (`Entity.revert_in`): put back the logged columns a person may
-    set, the lost reason a move out of lost cleared, and a won deal's day; the derived columns
-    follow `classify`, and a stage change gets its own stage event."""
+    set, the lost reason a move out of lost cleared, the archive a restore cleared, and a won deal's day; the derived columns
+    follow `classify`, and a stage change gets its own stage event. A restored owner or link is checked like
+    an edit's (a deactivated owner refuses the record); putting an archive back is not a touch."""
     row = _row_in(conn, deal_id)
     if any(row[k] != v for k, v in new.items() if k in row):  # an edit the change log did not see
         raise Conflict(entities.REVERT_CHANGED)
-    fields = {k: v for k, v in old.items() if k in USER_FIELDS or k == "lost_reason"}
-    _apply_in(conn, user, row, fields, closed_on=old.get("closed_on"))
+    fields = {k: v for k, v in old.items() if k in USER_FIELDS or k in _REVERTED}
+    _check_links_in(conn, user, fields)
+    touch = not fields.keys() | old.keys() & {"closed_on"} <= set(_REVERTED[1:])  # only the archive: no touch
+    _apply_in(conn, user, row, fields, closed_on=old.get("closed_on"), touch=touch)
 
 
 def _refused(msg: str) -> dict:

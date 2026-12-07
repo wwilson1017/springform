@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { confirmReducer, outcomeText, runStatusOf, shouldResume, type ConfirmState } from './confirmState';
+import {
+  confirmReducer,
+  outcomeText,
+  runStatusOf,
+  shouldResume,
+  type ConfirmState,
+  type OutcomeContext,
+} from './confirmState';
 import type { ConfirmResponse } from './types';
 
 const pending: ConfirmState = { phase: 'pending' };
 const sent = (decision: 'approve' | 'deny' = 'approve') => confirmReducer(pending, { type: 'decide', decision });
 const answer = (body: ConfirmResponse, decision: 'approve' | 'deny' = 'approve') =>
   confirmReducer(sent(decision), { type: 'response', body });
+const text = (s: ConfirmState, ctx: Partial<OutcomeContext> = {}) => {
+  if (s.phase !== 'resolved') throw new Error('not resolved');
+  return outcomeText(s, { agentName: 'Ada', ...ctx });
+};
 
 describe('confirmReducer', () => {
   it('goes pending, sending, resolved with what the server said', () => {
@@ -53,14 +64,38 @@ describe('confirmReducer', () => {
       { status: 'stale' },
       { status: 'already_resolved', current: 'done' },
     ];
-    const texts = outcomes.map((body) => {
-      const s = answer(body);
-      if (s.phase !== 'resolved') throw new Error('not resolved');
-      return outcomeText(s);
-    });
+    const texts = outcomes.map((body) => text(answer(body)));
     expect(new Set(texts).size).toBe(outcomes.length);
-    expect(texts[2]).toContain('boom');
-    expect(texts[4]).toBe('This tool changed since it was proposed; ask again.');
+    expect(texts).toEqual([
+      'Saved.',
+      'Nothing was changed.',
+      "That didn't work. Nothing was changed: boom",
+      'Not sure it happened (timeout). Check before asking Ada again.',
+      'Nothing ran: the app was updated after Ada suggested this. Ask again.',
+      'Already handled (done).',
+    ]);
+  });
+
+  it('words the variants: outside the app, a deny reason, a failure or doubt without details', () => {
+    expect(text(answer({ status: 'done' }), { outside: true })).toBe('Done.');
+    expect(text(answer({ status: 'denied' }, 'deny'), { reason: 'Wrong deal' })).toBe(
+      'Nothing was changed. Ada was told: “Wrong deal”',
+    );
+    expect(text(answer({ status: 'error' }))).toBe("That didn't work. Nothing was changed.");
+    expect(text(answer({ status: 'uncertain' }))).toBe('Not sure it happened. Check before asking Ada again.');
+  });
+
+  it('says nothing new was saved when the result says created: false with a reason', () => {
+    const dup = answer({ status: 'done', result: { created: false, reason: 'It already exists.' } });
+    expect(text(dup)).toBe('Nothing new was saved: It already exists.');
+    expect(text(answer({ status: 'done', result: { created: true, reason: 'x' } }))).toBe('Saved.');
+  });
+
+  it('keeps the record a done approve saved', () => {
+    expect(answer({ status: 'done', record: { title: 'Gizmo', url: '/example/widgets/3' } })).toMatchObject({
+      record: { title: 'Gizmo', url: '/example/widgets/3' },
+    });
+    expect(answer({ status: 'done', record: null })).not.toHaveProperty('record');
   });
 });
 
@@ -68,9 +103,11 @@ describe('Always allow', () => {
   it('keeps rule_saved and says what it means', () => {
     const saved = answer({ status: 'done', rule_saved: true });
     expect(saved).toMatchObject({ outcome: 'done', ruleSaved: true });
-    expect(outcomeText(saved as ConfirmState & { phase: 'resolved' })).toContain('will not ask again');
+    expect(text(saved)).toBe(
+      "Saved. Ada won't ask again for this kind of change; change that in Settings › Account › Saved approvals.",
+    );
     const refused = answer({ status: 'done', rule_saved: false });
-    expect(outcomeText(refused as ConfirmState & { phase: 'resolved' })).toContain('was not saved');
+    expect(text(refused)).toContain('was not saved');
     expect(answer({ status: 'done' })).not.toHaveProperty('ruleSaved');
   });
 });

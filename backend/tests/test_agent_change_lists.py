@@ -2,16 +2,19 @@
 
 import dataclasses
 import json
+from datetime import timedelta
 
 import pytest
 
 from backend.apps.crm import deals
 from backend.apps.todos import service as todos
-from backend.core import db as core_db, entities
+from backend.apps.todos.tools import REPEATS_NOTE
+from backend.core import clock, db as core_db, entities
 from backend.core.agent import assembly, change_lists, execute, history, registry
 from backend.core.agent.providers import fake
 from backend.core.agent.providers.fake import FakeProvider
 from backend.core.agent.spec import ToolSpec
+from backend.core.contacts import api as contacts
 from backend.core.errors import Invalid
 
 
@@ -295,6 +298,17 @@ def test_crm_bulk_move_is_undone(login_as):
     assert [e["new_stage"] for e in events] == ["lead", "qualified", "lead"]
 
 
+def test_a_bulk_move_of_several_deals_links_none(login_as):
+    a = login_as("member")
+    with core_db.transaction() as conn:
+        lead = deals.create_in(conn, a.principal, {"title": "Cakes", "stage": "lead"})["id"]
+        other = deals.create_in(conn, a.principal, {"title": "Pies", "stage": "qualified"})["id"]
+    cid = tainted_chat(a)
+    [card] = of(call(a, cid, "crm_bulk_move_deals", {"deal_ids": [lead, other], "stage": "lead"}), "confirm")
+    out = confirm(a, card["tool_run_id"])
+    assert out["status"] == "done" and out["record"] is None  # Cakes was already a lead: no link to it
+
+
 def test_change_list_needs_a_local_write():
     spec = ToolSpec(
         name="core_t",
@@ -315,3 +329,129 @@ def test_mcp_runs_record_no_change_list(login_as):
     spec = core_db.must(registry.get("todos_bulk_update"))
     out = execute.run_tool(a.principal, spec, {"ids": [one], "fields": {"star": True}}, source="mcp", client="t")
     assert out["status"] == "done" and not change_lists.exists(out["id"])
+
+
+# ── Single-record edits (issue #208): was -> will be on the card, and Undo ────
+
+
+def call(client, cid, tool, args) -> list[dict]:
+    fake.script({"tool": tool, "args": args}, "Waiting.")
+    return chat(client, message="do it", conversation_id=cid)
+
+
+def test_a_single_deal_edit_lists_its_changes_by_name_and_can_be_undone(login_as):
+    a = login_as("member")
+    with core_db.transaction() as conn:
+        person = contacts.create_person_in(conn, a.principal, name="Ada Example")["id"]
+    deal = deals.create(a.principal, {"title": "Example Bakery", "value_cents": 100000})["id"]
+    cid = tainted_chat(a)
+    [card] = of(
+        call(a, cid, "crm_update_deal", {"deal_id": deal, "value_cents": 525000, "person_id": person}), "confirm"
+    )
+    assert card["change_list"] == {"changes": 2, "records": 1}
+    assert card["preview"]["headline"] == "Change the deal “Example Bakery”."
+    rows = a.get(f"/api/agent/change-lists/{card['tool_run_id']}").json()["rows"]
+    assert sorted((r["label"], r["old_text"], r["new_text"]) for r in rows) == [
+        ("Person", "(empty)", "Ada Example"),
+        ("Value", "1,000.00", "5,250.00"),
+    ]
+    out = confirm(a, card["tool_run_id"])
+    assert out["status"] == "done" and out["record"] == {"title": "Example Bakery", "url": f"/crm/deals/{deal}"}
+    assert deals.get(a.principal, deal)["value_cents"] == 525000
+    undone = a.post(f"/api/agent/change-lists/{card['tool_run_id']}/undo").json()
+    assert undone["reverted"] == 1
+    got = deals.get(a.principal, deal)
+    assert (got["value_cents"], got["person_id"]) == (100000, None)
+
+
+def test_undo_of_a_restore_archives_the_deal_again_with_its_reason(login_as, freeze):
+    a = login_as("member")
+    deal = deals.create(a.principal, {"title": "Example Bakery"})["id"]
+    deals.archive(a.principal, deal, "a duplicate")
+    cid = tainted_chat(a)
+    [card] = of(call(a, cid, "crm_restore_deal", {"deal_id": deal}), "confirm")
+    assert card["preview"]["headline"] == "Bring the deal “Example Bakery” back from the archive."
+    assert confirm(a, card["tool_run_id"])["status"] == "done"
+    restored = core_db.must(core_db.one("SELECT archived_at, updated_at FROM crm_deals WHERE id = ?", (deal,)))
+    assert restored["archived_at"] is None
+    freeze(clock.to_iso(clock.now() + timedelta(hours=1)))
+    assert a.post(f"/api/agent/change-lists/{card['tool_run_id']}/undo").json()["reverted"] == 1
+    back = core_db.must(core_db.one("SELECT * FROM crm_deals WHERE id = ?", (deal,)))
+    assert back["archived_at"] is not None and back["archived_reason"] == "a duplicate"
+    assert back["archived_by"] == a.principal.id
+    assert back["updated_at"] == restored["updated_at"]  # putting the archive back is not a touch
+
+
+def test_undo_of_a_close_date_edit_is_a_touch(login_as, freeze):
+    freeze("2026-11-02T15:00:00Z")
+    a = login_as("member")
+    deal = deals.create(a.principal, {"title": "Example Bakery", "stage": "won", "closed_on": "2026-10-01"})["id"]
+    [card] = of(call(a, tainted_chat(a), "crm_update_deal", {"deal_id": deal, "closed_on": "2026-10-05"}), "confirm")
+    assert confirm(a, card["tool_run_id"])["status"] == "done"
+    freeze("2026-11-04T15:00:00Z")
+    assert a.post(f"/api/agent/change-lists/{card['tool_run_id']}/undo").json()["reverted"] == 1
+    back = core_db.must(core_db.one("SELECT closed_on, updated_at FROM crm_deals WHERE id = ?", (deal,)))
+    assert back["closed_on"] == "2026-10-01" and back["updated_at"].startswith("2026-11-04")
+
+
+@pytest.mark.parametrize("repeat", ["none", ""])
+def test_clearing_the_repeat_while_completing_announces_no_next_one(login_as, repeat):
+    a = login_as("member")
+    item = todo(a.principal, "Water the plants", repeat="weekly")
+    [card] = of(call(a, tainted_chat(a), "todos_update", {"id": item, "status": "done", "repeat": repeat}), "confirm")
+    assert a.get(f"/api/agent/change-lists/{card['tool_run_id']}").json()["notes"] == []
+
+
+def test_a_win_approved_on_another_day_than_its_card_is_refused(login_as, freeze):
+    freeze("2026-11-02T15:00:00Z")
+    a = login_as("member")
+    deal = deals.create(a.principal, {"title": "Example Bakery"})["id"]
+    [card] = of(call(a, tainted_chat(a), "crm_mark_deal_won", {"deal_id": deal}), "confirm")
+    rows = a.get(f"/api/agent/change-lists/{card['tool_run_id']}").json()["rows"]
+    assert {"closed_on"} <= {r["field"] for r in rows}
+    freeze("2026-11-03T15:00:00Z")  # the card's closed_on was yesterday's date
+    out = confirm(a, card["tool_run_id"])
+    assert (out["status"], out["error"]) == ("error", change_lists.CHANGED_BEFORE_APPLY)
+    assert deals.get(a.principal, deal)["stage"] != "won"
+
+
+def test_undo_never_hands_a_deal_back_to_a_deactivated_owner(login_as):
+    a, former = login_as("member"), login_as("member")
+    deal = deals.create(a.principal, {"title": "Example Bakery", "owner_user_id": former.principal.id})["id"]
+    [card] = of(
+        call(a, tainted_chat(a), "crm_update_deal", {"deal_id": deal, "owner_user_id": a.principal.id}), "confirm"
+    )
+    assert confirm(a, card["tool_run_id"])["status"] == "done"
+    with core_db.transaction() as conn:
+        conn.execute("UPDATE core_users SET is_active = 0 WHERE id = ?", (former.principal.id,))
+    undone = a.post(f"/api/agent/change-lists/{card['tool_run_id']}/undo").json()
+    assert undone["reverted"] == 0
+    assert [s["reason"] for s in undone["skipped"]] == ["owner_user_id: no such active user"]
+    assert deals.get(a.principal, deal)["owner_user_id"] == a.principal.id
+
+
+def test_completing_a_done_todo_is_refused_before_any_card(login_as):
+    a = login_as("member")
+    item = todo(a.principal, "Order flour", status="done")
+    evs = call(a, tainted_chat(a), "todos_complete", {"id": item})
+    assert not of(evs, "confirm")
+    assert of(evs, "tool_end")[0]["result"] == {"error": change_lists.NOTHING_TO_CHANGE}
+
+
+@pytest.mark.parametrize("tool, args", [("todos_complete", {}), ("todos_update", {"status": "done"})])
+def test_a_repeating_todo_says_on_its_card_that_it_comes_back(login_as, tool, args):
+    a = login_as("member")
+    item = todo(a.principal, "Water the plants", repeat="weekly", due_date="2026-11-02")
+    [card] = of(call(a, tainted_chat(a), tool, {"id": item, **args}), "confirm")
+    got = a.get(f"/api/agent/change-lists/{card['tool_run_id']}").json()
+    assert got["notes"] == [REPEATS_NOTE.format(n=1)]
+
+
+def test_a_project_edit_keeps_a_plain_card(login_as):
+    a = login_as("member")
+    project = todos.create_project(a.principal, "Spring menu")["id"]
+    [card] = of(call(a, tainted_chat(a), "todos_update_project", {"id": project, "name": "Summer menu"}), "confirm")
+    assert "change_list" not in card
+    assert card["preview"]["fields"][0] == {
+        "name": "id", "label": "Project", "kind": "text", "text": "Spring menu", "items": [], "groups": []
+    }  # fmt: skip

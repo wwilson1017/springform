@@ -97,6 +97,17 @@ def test_rule_never_applies_in_a_tainted_conversation(login_as):
     assert [c["can_always_allow"] for c in pending] == [False]
 
 
+def test_a_fence_found_in_the_assembled_chat_is_stored_before_any_card(login_as, monkeypatch):
+    a = login_as("member")
+    monkeypatch.setattr(assembly, "has_untrusted", lambda messages: True)
+    cid, evs = call(a, "example_create_widget", {"name": "Fenced"})
+    [card] = confirms(evs)
+    assert (card["can_always_allow"], card["why"]) == (False, "outside_content")
+    assert history.compaction_state(cid)["tainted"]
+    out = confirm(a, card["tool_run_id"], "approve", always_allow=True)
+    assert out["rule_saved"] is False and rules() == []
+
+
 def test_always_allow_is_revalidated_at_approve(login_as):
     a = login_as("member")
     cid, evs = call(a, "example_create_widget", {"name": "Clean card"})

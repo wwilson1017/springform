@@ -60,6 +60,15 @@ def test_a_feature_without_questions_gets_enhancement_only(login_as, gh):
     assert json.loads(gh.calls[0].content)["labels"] == ["request", "app:example", "enhancement"]
 
 
+def test_a_description_that_is_not_text_is_refused_before_sending(login_as, gh):
+    admin, member = login_as("admin"), login_as("member")
+    gh_tests._configure(admin)
+    bad = {**DRAFT, "description": {"entity_type": "core.organization", "entity_id": 1}}
+    out = approve(member, propose(member, req_tools.FILE, **bad))
+    assert "description must be text" in out["error"], out  # an outside effect that raises reads "uncertain"
+    assert gh.calls == []
+
+
 def test_search_matches_non_ascii_letters_in_any_case(login_as, gh):
     admin, member = login_as("admin"), login_as("member")
     gh_tests._configure(admin)

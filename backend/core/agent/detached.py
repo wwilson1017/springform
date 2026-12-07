@@ -31,11 +31,12 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Literal, NamedTuple
 
 from backend.core import clock, db
-from backend.core.agent import history, uploads as uploads_mod
+from backend.core.agent import engine, history, registry as tool_registry, uploads as uploads_mod
 from backend.core.agent.aio import in_thread
 from backend.core.agent.providers.base import AIProvider, sse
 from backend.core.agent.turn_hooks import TurnState
 from backend.core.agent.turns import TurnRunner
+from backend.core.auth import service as auth_service
 from backend.core.auth.deps import User
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ FINAL_TRIES = 3
 FINAL_RETRY_S = 0.5
 EVENTS_KEPT_DAYS = 7
 TERMINAL = ("done", "error")
+SHOWN = ("tool_end", "confirm")  # events `_shown` completes or redacts each time they are delivered
 STOPPED = {"type": "done", "stopped": True}
 RESTARTED = {"type": "error", "error": "The server restarted before this reply finished.", "interrupted": True}
 CRASHED = "The assistant hit an unexpected error and stopped."
@@ -138,9 +140,9 @@ def running(conversation_id: int) -> bool:
     return any(t.conversation_id == conversation_id for t in _running.copy())
 
 
-async def _stream(events: AsyncIterator[dict]) -> AsyncGenerator[str, None]:
+async def _stream(events: AsyncIterator[dict], user_id: int) -> AsyncGenerator[str, None]:
     async for event in events:
-        yield sse(event)
+        yield sse(await in_thread(_shown, event, user_id) if event["type"] in SHOWN else event)
 
 
 async def start(
@@ -193,7 +195,7 @@ async def start(
     live.task = asyncio.create_task(_supervise(live, provider, user, message, agent, context, uploads))
     if not await asyncio.shield(live.ready):
         return None
-    return _stream(live.tail(-1))
+    return _stream(live.tail(-1), user.id)
 
 
 async def run_unattended(
@@ -400,18 +402,28 @@ async def events(turn: dict, after: int) -> AsyncGenerator[str, None]:
     """Every event with seq > after: tailed live while the turn runs, else from the stored log."""
     live = _live(turn["id"])
     if live is not None:
-        async for event in live.tail(after):
-            yield sse(await in_thread(_shown, event) if event["type"] == "tool_end" else event)
+        async for event in _stream(live.tail(after), turn["user_id"]):
+            yield event
         return
     for row in await in_thread(_stored, turn, after):
         yield f"data: {row['event']}\n\n"
 
 
-def _shown(event: dict) -> dict:
-    """A replayed `tool_end` carries history.WITHHELD in place of a result whose user can no longer
-    read a record it names (history.recheck)."""
+def _shown(event: dict, user_id: int) -> dict:
+    """A delivered `tool_end` carries history.WITHHELD in place of a result whose user can no longer
+    read a record it names (history.recheck). A `confirm` whose run is still pending gets
+    `engine.card_view` for the turn's user and the conversation's taint now; any other is left as stored."""
     run = history.get_tool_run(event["tool_run_id"]) if event.get("tool_run_id") else None
-    return {**event, "result": history.WITHHELD} if run and run.get("withheld") else event
+    if event["type"] != "confirm":
+        return {**event, "result": history.WITHHELD} if run and run.get("withheld") else event
+    spec = tool_registry.get(event["tool"])
+    row = auth_service.get_user(user_id)
+    if run is None or run["status"] != "pending" or spec is None or row is None:
+        return event
+    conv = db.one("SELECT tainted FROM core_agent_conversations WHERE id = ?", (run["conversation_id"],))
+    tainted = conv is None or bool(conv["tainted"])
+    args = json.loads(run["args"]) if run["args"] else {}
+    return {**event, **engine.card_view(User.from_row(row), spec, args, tainted, event.get("msg_id"))}
 
 
 def _stored(turn: dict, after: int) -> list[dict]:
@@ -425,9 +437,9 @@ def _stored(turn: dict, after: int) -> list[dict]:
         if last and _is_terminal(last):
             rows.append(last)
     for row in rows:
-        if '"tool_end"' in row["event"] and (event := json.loads(row["event"]))["type"] == "tool_end":
-            if (shown := _shown(event)) is not event:
-                row["event"] = json.dumps(shown)
+        if any(f'"{t}"' in row["event"] for t in SHOWN) and (event := json.loads(row["event"]))["type"] in SHOWN:
+            if (shown := _shown(event, turn["user_id"])) is not event:
+                row["event"] = json.dumps(shown, default=str)
     return rows
 
 

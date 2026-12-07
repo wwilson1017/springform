@@ -318,7 +318,7 @@ def get_conversation(conversation_id: int, user: User = Depends(current_user)) -
                     "error": run and run["error"],
                     "change_list": bool(run and run["id"] in listed),
                     **(
-                        engine.card_extras(spec, json.loads(run["args"]), tainted, m["id"])
+                        engine.card_view(user, spec, json.loads(run["args"]), tainted, m["id"])
                         if run and run["status"] == "pending" and (spec := tool_registry.get(run["tool"]))
                         else {}
                     ),

@@ -117,7 +117,7 @@ def get_tools() -> list[ToolSpec]:
             targets=lambda args: [],  # creates the user's own row; touches no record
             enabled=human,
             mcp_exposed=False,
-            summary="Save this topic reminder.",
+            summary="Remind you when one of these topics comes up.",
             reads=lambda args, result: [],  # the user's own note; it names no record
         ),
     ]

@@ -8,11 +8,11 @@ from dataclasses import replace
 from pydantic import ValidationError
 
 from backend.apps.todos import service
-from backend.apps.todos.common import MAX_BULK
+from backend.apps.todos.common import MAX_BULK, validate_repeat
 from backend.apps.todos.models import AreaIn, AreaPatch, ItemIn, ItemPatch, ProjectIn, ProjectPatch
 from backend.core.agent import history
-from backend.core.agent.spec import ROUTINE, ToolSpec, calling_client, records_in
-from backend.core.errors import AppError, Invalid
+from backend.core.agent.spec import NAMERS, RECORDS_KEY, ROUTINE, ToolSpec, calling_client, records_in
+from backend.core.errors import AppError, Invalid, NotFound
 
 MAX_BULK_CREATE = 100
 
@@ -49,6 +49,19 @@ def _schema(model, **extra) -> dict:
         "properties": {**extra, **schema["properties"]},
         "required": [*extra, *schema.get("required", [])],
     }
+
+
+# Which arguments (and change-log columns) hold record ids, so an Approve card shows names (agent.md §4)
+_RECORDS = {
+    "project_id": "todos.project",
+    "area_id": "todos.area",
+    "owner_user_id": "core.user",
+    "assignee_user_id": "core.user",
+}
+
+
+def _records(schema: dict, **ids: str) -> dict:
+    return {**schema, RECORDS_KEY: {**_RECORDS, **ids}}
 
 
 def _compact(todo: dict) -> dict:
@@ -114,20 +127,33 @@ def _bulk_ids(args: dict) -> list[int]:
 REPEATS_NOTE = "{n} repeating todos get their next occurrence; Undo cannot take that back."
 
 
+def _spawning(conn, ids: list[int], fields: dict) -> set[int]:
+    """The todos these fields take to done that will spawn their next occurrence: an effect a change
+    list's rows do not show."""
+    if fields.get("status") != "done" or ("repeat" in fields and not validate_repeat(fields["repeat"])):
+        return set()  # "none" or "" clears the repeat
+    repeats = "1" if "repeat" in fields else "coalesce(repeat, '') != ''"  # the repeat it will have
+    rows = conn.execute(
+        f"""SELECT id FROM todos_items WHERE id IN (SELECT value FROM json_each(?))
+            AND {repeats} AND status != 'done'""",
+        (json.dumps(ids),),
+    ).fetchall()
+    return {r[0] for r in rows}
+
+
 def _bulk_update(conn, user, args: dict) -> dict:
     fields = ItemPatch(**(args.get("fields") or {})).model_dump(exclude_unset=True)
-    spawning: set[int] = set()
-    if fields.get("status") == "done" and fields.get("repeat", True):  # an effect the change list's rows do not show
-        repeats = "1" if "repeat" in fields else "coalesce(repeat, '') != ''"  # the repeat it will have
-        rows = conn.execute(
-            f"""SELECT id FROM todos_items WHERE id IN (SELECT value FROM json_each(?))
-                AND {repeats} AND status != 'done'""",
-            (json.dumps(_bulk_ids(args)),),
-        ).fetchall()
-        spawning = {r[0] for r in rows}
+    spawning = _spawning(conn, _bulk_ids(args), fields)
     out = service.bulk_update_in(conn, user, _bulk_ids(args), fields)
     spawns = len(spawning.intersection(out["updated"]))  # only todos the caller could update, never a hidden one
     return {**out, "notes": [REPEATS_NOTE.format(n=spawns)]} if spawns else out
+
+
+def _one_update(conn, user, item_id: int, fields: dict) -> dict:
+    """One todo's update; `effects` (change_lists.notes_of) says when it spawns its next occurrence."""
+    spawns = _spawning(conn, [item_id], fields)
+    todo = service.update_item_in(conn, user, item_id, fields)
+    return {**todo, "effects": [REPEATS_NOTE.format(n=1)]} if spawns else todo
 
 
 def _hides(fields: dict) -> bool:
@@ -136,6 +162,8 @@ def _hides(fields: dict) -> bool:
 
 
 def _container_tools(kind: str, noun: str, plural: str, model_in, model_patch, filters: dict, describe: str):
+    # simplification: no change list (was -> will be, Undo): update_container_in logs no change rows, as
+    # projects and areas are not registered entities; upgrade: register them, with change logging.
     """List, create and update for projects or areas. Neither is a registered entity, so the writes
     have no `targets`: the service's `_container_in` refuses a row the user cannot read, as the REST
     routes rely on. A create is always the caller's own row."""
@@ -164,12 +192,12 @@ def _container_tools(kind: str, noun: str, plural: str, model_in, model_patch, f
             name=f"todos_create_{kind}",
             title=f"Add {'a project' if kind == 'project' else 'an area of focus'}",
             description=f"Create a {noun}, private to the user unless visibility is 'team'. Names are unique. {describe}",
-            input_schema=_schema(model_in),
+            input_schema=_records(_schema(model_in)),
             writes=True,
             confirm_tier=ROUTINE,
             handler_in=create,
             targets=lambda args: [],
-            summary=f"Create this {noun}.",
+            summary=f"Add this {noun}.",
         ),
         ToolSpec(
             name=f"todos_update_{kind}",
@@ -179,20 +207,20 @@ def _container_tools(kind: str, noun: str, plural: str, model_in, model_patch, f
                 "sits in it stays. Making a team one private, or giving it to someone else, takes it out of other "
                 "people's view."
             ),
-            input_schema=_schema(model_patch, **the_id),
+            input_schema=_records(_schema(model_patch, **the_id), id=f"todos.{kind}"),
             writes=True,
             confirm_tier=ROUTINE,
             hides_when=_hides,
             handler_in=update,
             targets=lambda args: [],
-            summary=f"Update this {noun} with the changes below.",
+            summary=f"Change this {noun}.",
         ),
     ]
 
 
 def _update(conn, user, args: dict) -> dict:
     fields = ItemPatch(**{k: v for k, v in args.items() if k != "id"}).model_dump(exclude_unset=True)
-    return service.update_item_in(conn, user, int(args["id"]), fields)
+    return _one_update(conn, user, int(args["id"]), fields)
 
 
 def _the_todo(args: dict) -> list[tuple[str, int]]:
@@ -219,8 +247,22 @@ def _reader(kind: str):
     return lambda user, conn, row_id: bool(service._container_in(conn, user, kind, row_id))
 
 
+def _namer(kind: str):
+    def names(user, conn, ids: list[int]) -> dict[int, str]:
+        out = {}
+        for row_id in ids:
+            try:
+                out[row_id] = service._container_in(conn, user, kind, row_id)["name"]
+            except NotFound:
+                pass
+        return out
+
+    return names
+
+
 # Projects and areas are not registered entities; their privacy is the service's (owner or team).
 history.READERS.update({"todos.project": _reader("project"), "todos.area": _reader("area")})
+NAMERS.update({"todos.project": ("project", _namer("project")), "todos.area": ("area of focus", _namer("area"))})
 
 
 def get_tools() -> list[ToolSpec]:
@@ -279,12 +321,12 @@ def _tools() -> list[ToolSpec]:
                 "it). Unclear items go to the inbox. Write next actions as physical, visible verbs. Link it to a record "
                 "with entity_type and entity_id (e.g. core.person and the person's id)."
             ),
-            input_schema=_schema(ItemIn),
+            input_schema=_records(_schema(ItemIn)),
             writes=True,
             confirm_tier=ROUTINE,
             handler_in=_create,
             targets=lambda args: [],  # touches no existing record; the link is checked for read access
-            summary="Create this todo.",
+            summary="Add this todo.",
         ),
         ToolSpec(
             name="todos_update",
@@ -293,24 +335,26 @@ def _tools() -> list[ToolSpec]:
                 "Change a todo the user can see: only the fields given change, and null clears one. Making a team todo "
                 "private, or giving it to someone else, takes it out of other people's view."
             ),
-            input_schema=_schema(ItemPatch, **_ID),
+            input_schema=_records(_schema(ItemPatch, **_ID), id=service.ENTITY),
             writes=True,
             confirm_tier=ROUTINE,
             hides_when=_hides,
             handler_in=_update,
             targets=_the_todo,
-            summary="Update this todo with the changes below.",
+            change_list=True,
+            summary="Change {record}.",
         ),
         ToolSpec(
             name="todos_complete",
             title="Complete a todo",
             description="Mark a todo done. A repeating todo comes back as its next occurrence.",
-            input_schema={"type": "object", "properties": _ID, "required": ["id"]},
+            input_schema=_records({"type": "object", "properties": _ID, "required": ["id"]}, id=service.ENTITY),
             writes=True,
             confirm_tier=ROUTINE,
-            handler_in=lambda conn, user, args: service.complete_in(conn, user, int(args["id"])),
+            handler_in=lambda conn, user, args: _one_update(conn, user, int(args["id"]), {"status": "done"}),
             targets=_the_todo,
-            summary="Complete this todo and schedule its next occurrence if repeating.",
+            change_list=True,
+            summary="Mark {record} done. A repeating todo comes back as its next one.",
         ),
         ToolSpec(
             name="todos_bulk_create",
@@ -320,18 +364,20 @@ def _tools() -> list[ToolSpec]:
                 "todos_create's fields. All or nothing: a bad item creates none, and the error names it (todos[3]). "
                 "Returns the count and the new ids in the order sent."
             ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "todos": {"type": "array", "items": _schema(ItemIn), "minItems": 1, "maxItems": MAX_BULK_CREATE}
-                },
-                "required": ["todos"],
-            },  # fmt: skip
+            input_schema=_records(
+                {
+                    "type": "object",
+                    "properties": {
+                        "todos": {"type": "array", "items": _schema(ItemIn), "minItems": 1, "maxItems": MAX_BULK_CREATE}
+                    },
+                    "required": ["todos"],
+                }
+            ),  # fmt: skip
             writes=True,
             confirm_tier=ROUTINE,
             handler_in=_bulk_create,
             targets=lambda args: [],
-            summary="Create these todos.",
+            summary="Add these todos.",
         ),
         ToolSpec(
             name="todos_bulk_update",
@@ -341,21 +387,24 @@ def _tools() -> list[ToolSpec]:
                 "project, complete a list. `fields` takes todos_update's fields. Every id must be a todo the user can "
                 "see, or nothing changes."
             ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": MAX_BULK},
-                    "fields": _schema(ItemPatch),
+            input_schema=_records(
+                {
+                    "type": "object",
+                    "properties": {
+                        "ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": MAX_BULK},
+                        "fields": _schema(ItemPatch),
+                    },
+                    "required": ["ids", "fields"],
                 },
-                "required": ["ids", "fields"],
-            },
+                ids=service.ENTITY,
+            ),
             writes=True,
             confirm_tier=ROUTINE,
             hides_when=lambda args: _hides(args.get("fields") or {}),
             handler_in=_bulk_update,
             targets=lambda args: [("todos.item", i) for i in _bulk_ids(args)],
             change_list=True,
-            summary="Apply the changes below to every listed todo.",
+            summary="Make the same changes to each of these todos.",
         ),
         *_container_tools(
             "project",

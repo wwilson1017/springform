@@ -30,6 +30,8 @@ export type ConfirmState =
       current?: ToolStatus;
       /** Present when the approve asked for Always allow: whether the rule was saved. */
       ruleSaved?: boolean;
+      /** With `done`: the record the call saved, when the user can open it. */
+      record?: ConfirmResponse['record'];
     };
 
 export type ConfirmEvent =
@@ -47,7 +49,7 @@ export function confirmReducer(state: ConfirmState, event: ConfirmEvent): Confir
       return state.phase === 'sending' ? { phase: 'pending', failure: event.message } : state;
     case 'response': {
       if (state.phase !== 'sending') return state;
-      const { status, result, error, current, rule_saved } = event.body;
+      const { status, result, error, current, rule_saved, record } = event.body;
       // An answer this client does not know is shown as an error, never as success.
       const outcome = OUTCOMES.includes(status) ? status : 'error';
       return {
@@ -58,6 +60,7 @@ export function confirmReducer(state: ConfirmState, event: ConfirmEvent): Confir
         error: error ?? undefined,
         current: current ?? undefined,
         ...(rule_saved != null ? { ruleSaved: rule_saved } : {}),
+        ...(record ? { record } : {}),
       };
     }
   }
@@ -83,25 +86,45 @@ export function shouldResume(cards: ConfirmState[]): boolean {
   );
 }
 
-/** The one-line explanation each outcome gets on the card. */
-export function outcomeText(state: ConfirmState & { phase: 'resolved' }): string {
+/** What the card knows beyond the state: the agent's name, the reason the user typed, and
+ * whether the call acts outside the app (then "Done.", not "Saved."). */
+export interface OutcomeContext {
+  agentName: string;
+  reason?: string;
+  outside?: boolean;
+}
+
+/** A done result that saved nothing new (`created: false` with a `reason`, as a contact create that
+ * found the record already there returns): that reason. */
+export function nothingNew(state: ConfirmState): string | undefined {
+  const r = state.phase === 'resolved' && state.outcome === 'done' ? state.result : undefined;
+  if (r == null || typeof r !== 'object') return undefined;
+  const { created, reason } = r as { created?: unknown; reason?: unknown };
+  return created === false && typeof reason === 'string' ? reason : undefined;
+}
+
+/** The plain-words explanation each outcome gets on the card. */
+export function outcomeText(state: ConfirmState & { phase: 'resolved' }, ctx: OutcomeContext): string {
+  const { agentName } = ctx;
   switch (state.outcome) {
-    case 'done':
-      return `Approved and done.${
+    case 'done': {
+      const noop = nothingNew(state);
+      return `${noop != null ? `Nothing new was saved: ${noop}` : ctx.outside ? 'Done.' : 'Saved.'}${
         state.ruleSaved === true
-          ? ' This tool will not ask again in your chats; remove that in Settings, Account, Saved approvals.'
+          ? ` ${agentName} won't ask again for this kind of change; change that in Settings › Account › Saved approvals.`
           : state.ruleSaved === false
-            ? ' Always allow was not saved for this tool.'
+            ? " “Don't ask me again” was not saved."
             : ''
       }`;
+    }
     case 'denied':
-      return 'Denied. Nothing was changed.';
+      return `Nothing was changed.${ctx.reason ? ` ${agentName} was told: “${ctx.reason}”` : ''}`;
     case 'error':
-      return `Approved, but it failed${state.error ? `: ${state.error}` : '.'}`;
+      return `That didn't work. Nothing was changed${state.error ? `: ${state.error}` : '.'}`;
     case 'uncertain':
-      return `It may or may not have happened${state.error ? ` (${state.error})` : ''}. Check before asking again.`;
+      return `Not sure it happened${state.error ? ` (${state.error})` : ''}. Check before asking ${agentName} again.`;
     case 'stale':
-      return 'This tool changed since it was proposed; ask again.';
+      return `Nothing ran: the app was updated after ${agentName} suggested this. Ask again.`;
     case 'already_resolved':
       return `Already handled${state.current ? ` (${state.current})` : ''}.`;
   }

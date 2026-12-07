@@ -16,7 +16,7 @@ from backend.apps.crm import activity, analytics, dashboard, deals, provenance, 
 from backend.apps.crm.common import BULK_MOVE_MAX, ENTITY, OPEN_STAGES, STAGES
 from backend.apps.crm.models import DealIn, DealPatch
 from backend.core import db, entities, settings
-from backend.core.agent.spec import ROUTINE, ToolSpec, linked, records_in
+from backend.core.agent.spec import RECORDS_KEY, ROUTINE, ToolSpec, linked, records_in
 from backend.core.errors import Invalid
 
 URL_GUIDANCE = (
@@ -33,6 +33,17 @@ _SEARCH_ARGS = {
     "sort_dir",
     "include_archived",
     "limit",
+}
+# Which arguments (and change-log columns) hold record ids, so an Approve card shows names (agent.md §4)
+_RECORDS = {
+    "deal_id": ENTITY,
+    "deal_ids": ENTITY,
+    "target_id": ENTITY,
+    "source_id": ENTITY,
+    "person_id": "core.person",
+    "organization_id": "core.organization",
+    "owner_user_id": "core.user",
+    "archived_by": "core.user",
 }
 _DEAL_ID = {"deal_id": {"type": "integer", "description": "The deal's id"}}
 _CLOSED_ON = {
@@ -199,10 +210,11 @@ def _write(
     routine: bool = True,
     destructive: bool = False,
     hides: bool = False,  # takes the record out of view: the card stays, and no always-allow rule covers it
-    change_list: bool = False,  # a bulk edit: old -> new on its card, and an Undo (agent.md §6)
+    change_list: bool = False,  # old -> new on its card, as the server reads it, and an Undo (agent.md §6)
 ) -> ToolSpec:
     return ToolSpec(
-        name=name, description=description, input_schema={"type": "object", "properties": properties, "required": list(required)},
+        name=name, description=description,
+        input_schema={"type": "object", "properties": properties, "required": list(required), RECORDS_KEY: _RECORDS},
         writes=True, confirm_tier=ROUTINE if routine else None, handler_in=handler_in, targets=targets, summary=summary,
         destructive=destructive, reads=lambda args, result: [*targets(args), *_reads(args, result)],
         hides_when=(lambda args: True) if hides else None, change_list=change_list,
@@ -322,7 +334,7 @@ def get_tools() -> list[ToolSpec]:
             _schema(DealIn)["properties"],
             ("title",),
             lambda args: [],  # links are checked for read access
-            summary="Create this deal.",
+            summary="Add this deal to the pipeline.",
         ),  # fmt: skip
         _write(
             "crm_update_deal",
@@ -333,7 +345,8 @@ def get_tools() -> list[ToolSpec]:
             _schema(DealPatch, **_DEAL_ID)["properties"],
             ("deal_id",),
             _deal,
-            summary="Update this deal with the changes below.",
+            summary="Change {record}.",
+            change_list=True,
         ),  # fmt: skip
         _write(
             "crm_update_deal_stage",
@@ -343,7 +356,8 @@ def get_tools() -> list[ToolSpec]:
             {**_DEAL_ID, "stage": {"type": "string", "enum": list(OPEN_STAGES)}},
             ("deal_id", "stage"),
             _deal,
-            summary="Move this deal to the selected stage.",
+            summary="Move {record} to another stage.",
+            change_list=True,
         ),  # fmt: skip
         _write(
             "crm_bulk_move_deals",
@@ -355,7 +369,7 @@ def get_tools() -> list[ToolSpec]:
             },
             ("deal_ids", "stage"),
             lambda args: [(ENTITY, int(i)) for i in args.get("deal_ids") or []],
-            summary="Move these deals to the selected stage.",
+            summary="Move these deals to another stage.",
             change_list=True,
         ),  # fmt: skip
         _write(
@@ -366,7 +380,8 @@ def get_tools() -> list[ToolSpec]:
             {**_DEAL_ID, "closed_on": _CLOSED_ON},
             ("deal_id",),
             _deal,
-            summary="Mark this deal as won.",
+            summary="Mark {record} as won.",
+            change_list=True,
         ),  # fmt: skip
         _write(
             "crm_mark_deal_lost",
@@ -379,7 +394,8 @@ def get_tools() -> list[ToolSpec]:
             },
             ("deal_id",),
             _deal,
-            summary="Mark this deal as lost.",
+            summary="Mark {record} as lost.",
+            change_list=True,
         ),  # fmt: skip
         _write(
             "crm_archive_deal",
@@ -393,7 +409,7 @@ def get_tools() -> list[ToolSpec]:
             _deal,
             routine=False,
             hides=True,
-            summary="Archive this deal, removing it from lists, boards and totals.",
+            summary="Archive {record}. It leaves every list and total; nothing is deleted.",
         ),  # fmt: skip
         _write(
             "crm_restore_deal",
@@ -402,7 +418,8 @@ def get_tools() -> list[ToolSpec]:
             _DEAL_ID,
             ("deal_id",),
             _deal,
-            summary="Restore this archived deal to the board.",
+            summary="Bring {record} back from the archive.",
+            change_list=True,
         ),  # fmt: skip
         _write(
             "crm_merge_deals",
@@ -410,12 +427,15 @@ def get_tools() -> list[ToolSpec]:
             "target, its custom fields fill only the target's blanks, and the source is archived. The target's own fields do not change."
             + URL_GUIDANCE,
             lambda conn, user, args: _link(deals.merge_in(conn, user, int(args["target_id"]), int(args["source_id"]))),
-            {"target_id": {"type": "integer"}, "source_id": {"type": "integer"}},
+            {
+                "target_id": {"type": "integer", "title": "Keep"},
+                "source_id": {"type": "integer", "title": "Merge in and archive"},
+            },
             ("target_id", "source_id"),
             lambda args: [(ENTITY, int(args["target_id"])), (ENTITY, int(args["source_id"]))],
             routine=False,
             destructive=True,  # the source's custom-field values that clash with the target's are deleted
-            summary="Merge the source deal into the target and archive the source.",
+            summary="Merge two deals into one. The merged-in deal is archived.",
         ),  # fmt: skip
         _write(
             "crm_log_activity",
@@ -429,6 +449,6 @@ def get_tools() -> list[ToolSpec]:
             },
             ("activity",),
             lambda args: [(ENTITY, int(args["deal_id"]))] if args.get("deal_id") else [],
-            summary="Log this activity on the selected deal or person.",
+            summary="Log this activity.",
         ),  # fmt: skip
     ]

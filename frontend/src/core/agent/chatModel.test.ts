@@ -286,6 +286,58 @@ describe('changeList', () => {
   });
 });
 
+describe('preview and why', () => {
+  const preview = {
+    headline: 'Change the deal “Example Bakery”.',
+    fields: [{ name: 'value_cents', label: 'Value', kind: 'text' as const, text: '5,250.00', items: [], groups: [] }],
+    records: [{ label: 'deal', title: 'Example Bakery', url: '/crm/deals/5' }],
+  };
+
+  it('come from a confirm event and from a reload, and stay through the tool_end', () => {
+    const start: ChatMessage = { id: 'm', role: 'assistant', parts: [] };
+    const card = applyEvent(start, {
+      type: 'confirm',
+      tool_run_id: 3,
+      tool: 'crm_update_deal',
+      tool_use_id: 'u',
+      msg_id: 2,
+      args: { deal_id: 5, value_cents: 525000 },
+      summary: 'Change {record}.',
+      preview,
+      why: 'outside_content',
+    });
+    expect(card.parts[0]).toMatchObject({ preview, why: 'outside_content' });
+    const ended = applyEvent(card, {
+      type: 'tool_end',
+      tool: 'crm_update_deal',
+      tool_use_id: 'u',
+      tool_run_id: 3,
+      status: 'done',
+      result: {},
+      elapsed_ms: 5,
+    });
+    expect(ended.parts[0]).toMatchObject({ preview, why: 'outside_content' });
+    const [reloaded] = fromServer([
+      row(2, 'assistant', '', [
+        {
+          tool: 'crm_update_deal',
+          tool_use_id: 'u',
+          args: { deal_id: 5, value_cents: 525000 },
+          tool_run_id: 3,
+          status: 'pending',
+          result: null,
+          error: null,
+          can_always_allow: false,
+          change_list: true,
+          preview,
+          why: 'shared',
+        },
+      ]),
+    ]);
+    expect(reloaded.parts[0]).toMatchObject({ preview, why: 'shared' });
+  });
+});
+
 describe('a card the server settles', () => {
   it('drops its Approve card on a tool_end (a batch a new message cut short)', () => {
     const card = applyEvent(

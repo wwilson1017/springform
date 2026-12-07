@@ -24,6 +24,7 @@ from backend.core import db, entities
 from backend.core.auth import service as auth_service
 from backend.core.auth.deps import User, has_role
 from backend.core.clock import now_iso
+from backend.core.errors import NotFound
 from backend.core.files import service as files_service
 
 TERMINAL = ("done", "denied", "error", "stale", "uncertain", "interrupted")
@@ -312,19 +313,26 @@ UNKNOWN = json.dumps([["", 0]])  # provenance that could not be worked out: no s
 READERS: dict[str, Callable[[User, db.Conn, int], bool]] = {}
 
 
+def app_allows(user: User, entity_type: str) -> bool:
+    """The owning app's read roles, for a record kind that is not a registered entity (registered ones
+    are role-scoped at mount). Core kinds have no app manifest; a missing app fails closed."""
+    app = entity_type.split(".", 1)[0]
+    if app == "core":
+        return True
+    from backend.core import registry  # lazy: the app registry imports the agent package
+
+    try:
+        return has_role(user, registry.get_app(app).manifest.roles, "read")
+    except NotFound:
+        return False
+
+
 def _can_read(user: User | None, conn: db.Conn, entity_type: str, entity_id: int) -> bool:
     if user is None:
         return False
     try:
         if reader := READERS.get(entity_type):
-            app = entity_type.split(".", 1)[0]
-            if app != "core":  # core kinds have no app manifest
-                from backend.core import registry  # lazy: the app registry imports the agent package
-
-                # Apply the owning app's roles first, as for registered entities. A missing app fails closed.
-                if not has_role(user, registry.get_app(app).manifest.roles, "read"):
-                    return False
-            return bool(reader(user, conn, entity_id))
+            return app_allows(user, entity_type) and bool(reader(user, conn, entity_id))
         entities.authorize(user, conn, entity_type, entity_id, "read")
         return True
     except Exception:  # not readable, deleted, or a type no longer installed: fail closed
