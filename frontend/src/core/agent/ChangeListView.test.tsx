@@ -70,7 +70,7 @@ describe('ChangeListView', () => {
     expect(screen.getByText('Todo 25')).toBeTruthy();
   });
 
-  it('names no record when every row is on the same one', async () => {
+  it('names the record even when every row is on the same one', async () => {
     const one = {
       ...row(1, 'Order flour'),
       field: 'title',
@@ -83,7 +83,7 @@ describe('ChangeListView', () => {
     expect(await screen.findByText('2 changes on 1 record')).toBeTruthy();
     expect(rowOf('Visibility: Team → Private')).toBeTruthy();
     expect(rowOf('Title: Flour → Order flour')).toBeTruthy();
-    expect(screen.queryByText((_, el) => el?.tagName === 'P' && el.textContent === 'Order flour')).toBeNull();
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Order flour')).toBeTruthy();
   });
 
   it('keeps the Undo button with the reason when the server refuses', async () => {

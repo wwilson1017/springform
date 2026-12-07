@@ -298,6 +298,17 @@ def test_crm_bulk_move_is_undone(login_as):
     assert [e["new_stage"] for e in events] == ["lead", "qualified", "lead"]
 
 
+def test_a_bulk_move_of_several_deals_links_none(login_as):
+    a = login_as("member")
+    with core_db.transaction() as conn:
+        lead = deals.create_in(conn, a.principal, {"title": "Cakes", "stage": "lead"})["id"]
+        other = deals.create_in(conn, a.principal, {"title": "Pies", "stage": "qualified"})["id"]
+    cid = tainted_chat(a)
+    [card] = of(call(a, cid, "crm_bulk_move_deals", {"deal_ids": [lead, other], "stage": "lead"}), "confirm")
+    out = confirm(a, card["tool_run_id"])
+    assert out["status"] == "done" and out["record"] is None  # Cakes was already a lead: no link to it
+
+
 def test_change_list_needs_a_local_write():
     spec = ToolSpec(
         name="core_t",
@@ -369,6 +380,26 @@ def test_undo_of_a_restore_archives_the_deal_again_with_its_reason(login_as, fre
     assert back["archived_at"] is not None and back["archived_reason"] == "a duplicate"
     assert back["archived_by"] == a.principal.id
     assert back["updated_at"] == restored["updated_at"]  # putting the archive back is not a touch
+
+
+def test_undo_of_a_close_date_edit_is_a_touch(login_as, freeze):
+    freeze("2026-11-02T15:00:00Z")
+    a = login_as("member")
+    deal = deals.create(a.principal, {"title": "Example Bakery", "stage": "won", "closed_on": "2026-10-01"})["id"]
+    [card] = of(call(a, tainted_chat(a), "crm_update_deal", {"deal_id": deal, "closed_on": "2026-10-05"}), "confirm")
+    assert confirm(a, card["tool_run_id"])["status"] == "done"
+    freeze("2026-11-04T15:00:00Z")
+    assert a.post(f"/api/agent/change-lists/{card['tool_run_id']}/undo").json()["reverted"] == 1
+    back = core_db.must(core_db.one("SELECT closed_on, updated_at FROM crm_deals WHERE id = ?", (deal,)))
+    assert back["closed_on"] == "2026-10-01" and back["updated_at"].startswith("2026-11-04")
+
+
+@pytest.mark.parametrize("repeat", ["none", ""])
+def test_clearing_the_repeat_while_completing_announces_no_next_one(login_as, repeat):
+    a = login_as("member")
+    item = todo(a.principal, "Water the plants", repeat="weekly")
+    [card] = of(call(a, tainted_chat(a), "todos_update", {"id": item, "status": "done", "repeat": repeat}), "confirm")
+    assert a.get(f"/api/agent/change-lists/{card['tool_run_id']}").json()["notes"] == []
 
 
 def test_a_win_approved_on_another_day_than_its_card_is_refused(login_as, freeze):

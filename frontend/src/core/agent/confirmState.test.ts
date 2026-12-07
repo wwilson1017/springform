@@ -85,6 +85,12 @@ describe('confirmReducer', () => {
     expect(text(answer({ status: 'uncertain' }))).toBe('Not sure it happened. Check before asking Ada again.');
   });
 
+  it('says nothing new was saved when the result says created: false with a reason', () => {
+    const dup = answer({ status: 'done', result: { created: false, reason: 'It already exists.' } });
+    expect(text(dup)).toBe('Nothing new was saved: It already exists.');
+    expect(text(answer({ status: 'done', result: { created: true, reason: 'x' } }))).toBe('Saved.');
+  });
+
   it('keeps the record a done approve saved', () => {
     expect(answer({ status: 'done', record: { title: 'Gizmo', url: '/example/widgets/3' } })).toMatchObject({
       record: { title: 'Gizmo', url: '/example/widgets/3' },

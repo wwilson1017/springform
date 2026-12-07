@@ -449,7 +449,7 @@ def revert_in(conn: db.Conn, user: User, deal_id: int, old: dict, new: dict) -> 
         raise Conflict(entities.REVERT_CHANGED)
     fields = {k: v for k, v in old.items() if k in USER_FIELDS or k in _REVERTED}
     _check_links_in(conn, user, fields)
-    touch = not fields.keys() <= set(_REVERTED[1:])  # only the archive columns: no touch
+    touch = not fields.keys() | old.keys() & {"closed_on"} <= set(_REVERTED[1:])  # only the archive: no touch
     _apply_in(conn, user, row, fields, closed_on=old.get("closed_on"), touch=touch)
 
 

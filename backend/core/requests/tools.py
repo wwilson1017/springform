@@ -65,6 +65,8 @@ def _file(user, args: dict) -> dict:
     questions = args.get("open_questions") or []
     if not isinstance(questions, list):
         raise Invalid("open_questions must be a list of questions")
+    if not isinstance(args.get("description", ""), str):  # the card shows a string as the text sent
+        raise Invalid("description must be text")
     try:
         row = service.create(
             user,

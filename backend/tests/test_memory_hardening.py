@@ -85,6 +85,8 @@ def test_whisks_rewrite_that_drops_entries_is_refused_unless_on_purpose(app, log
     with pytest.raises(Invalid, match="drops 2 of its 4 entries"), core_db.transaction() as conn:
         write(conn, admin.principal, {"filename": "suppliers.md", "content": lossy})
     assert admin.get("/api/core/context-files/suppliers.md").json()["content"] == full
+    with pytest.raises(Invalid, match="true or false"), core_db.transaction() as conn:  # the card would show "no"
+        write(conn, admin.principal, {"filename": "suppliers.md", "content": lossy, "drop_entries": "no"})
     with core_db.transaction() as conn:  # one of four is within the quarter
         write(conn, admin.principal, {"filename": "suppliers.md", "content": full.replace("- Sugar: Cane Co\n", "")})
     with core_db.transaction() as conn:

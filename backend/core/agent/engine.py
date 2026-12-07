@@ -203,10 +203,19 @@ def confirm(
 def _record(user: User, spec: ToolSpec, args: dict, result) -> dict | None:
     """The record the success line links to: of the records the result names (`reads`; `targets` for a
     tool without) that are registered entities `user` can read now, the first the call did not already
-    target (the person just created, not the organization it joined), else the first."""
+    target (the person just created, not the organization it joined), else the first. A change-list run
+    links only its one target: of several, some may have been left as they were."""
     try:
         targets = [(str(t), int(i)) for t, i in spec.targets(args)] if spec.targets else []
-        named = [(str(t), int(i)) for t, i in spec.reads(args, result)] if spec.reads else targets
+        if spec.change_list and len(set(targets)) != 1:
+            return None
+        named = (
+            targets
+            if spec.change_list
+            else [(str(t), int(i)) for t, i in spec.reads(args, result)]
+            if spec.reads
+            else targets
+        )
         named.sort(key=lambda r: r in targets)  # stable: new records first, each group in its order
         for entity_type, record_id in named:
             if not preview.registered(entity_type):

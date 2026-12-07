@@ -21,7 +21,7 @@ function byRecord(rows: Row[]): Row[][] {
 /**
  * The changes of one run as the server read them (GET /api/agent/change-lists/{runId}): each
  * field's label with its old value struck through and the new one in bold (texts the server
- * formatted), under the record's title when several records change, what the tool said beyond
+ * formatted), under each record's title, what the tool said beyond
  * them, and, once applied, an Undo that
  * puts back every record nobody edited since. The parent remounts it (a `key`) when the run's
  * status changes, so a staged list reads again once applied. `onReady` fires when the list loaded.
@@ -70,7 +70,7 @@ export function ChangeListView({ runId, onReady }: { runId: number; onReady?: ()
       <div className="mt-1 max-h-72 overflow-auto rounded-md border border-solid border-sf-line bg-sf-card px-2.5 py-1.5">
         {byRecord(rows).map((group, g) => (
           <div key={g} className={g ? 'mt-2' : undefined}>
-            {records > 1 && <p className="m-0 font-semibold text-sf-ink">{group[0].title}</p>}
+            <p className="m-0 font-semibold text-sf-ink">{group[0].title}</p>
             <ul className="m-0 list-none p-0">
               {group.map((r, i) => (
                 <li key={i} className="whitespace-pre-wrap break-words py-0.5 text-sf-ink">

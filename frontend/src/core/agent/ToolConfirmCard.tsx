@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { Link } from 'react-router';
 import { ChangeListView } from './ChangeListView';
 import type { ToolPart } from './chatModel';
-import { outcomeText, type ConfirmState, type DecideOptions, type Decision } from './confirmState';
+import { nothingNew, outcomeText, type ConfirmState, type DecideOptions, type Decision } from './confirmState';
 import { AlwaysAllowBox, CardDetails, FieldList, FieldValue, OutsideNotice, ReasonBox, WhyChip } from './PreviewFields';
 import type { PreviewField } from './types';
 import { useAgentName } from './useAgentName';
@@ -142,12 +142,17 @@ export function ToolConfirmCard({
 
       {state.phase === 'resolved' && (
         <p className={`mb-0 mt-2 text-sm ${OUTCOME_TEXT_COLOR[key]}`}>
-          {outcomeText(state, { agentName, reason: reason.trim(), outside: part.why === 'outside' })}
+          {outcomeText(state, {
+            agentName,
+            reason: reason.trim(),
+            outside: part.why === 'outside' || part.why === 'outside_content', // a tainted read saves nothing
+          })}
           {state.outcome === 'done' && state.record && (
             <>
               {' '}
               <Link to={state.record.url} className="text-sf-accent-text underline">
-                Open {state.record.title}
+                {nothingNew(state) != null ? 'Open the existing record: ' : 'Open '}
+                {state.record.title}
               </Link>
             </>
           )}
@@ -200,8 +205,8 @@ function RequestFileBody({ fields, agentName }: { fields: PreviewField[]; agentN
           </div>
         )}
         <div className="border-0 border-t border-solid border-sf-line bg-sf-raised px-3 py-2 text-xs text-sf-ink-dim">
-          Added for you when it's sent: your name, “via {agentName}” and the app version. It goes on GitHub and can't be
-          unsent from here.
+          Added for you when it's sent: your name (your sign-in email if you have no name set), “via {agentName}” and
+          the app version. It goes on GitHub and can't be unsent from here.
         </div>
       </div>
       <FieldList fields={rest} />

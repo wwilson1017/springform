@@ -135,7 +135,11 @@ describe('ToolConfirmCard', () => {
     expect(screen.getByText(/## Use case/).textContent).toBe('## Use case\n\nI plan my week from the list.');
     expect(screen.getByText('Still to decide')).toBeTruthy();
     expect(screen.getByText('Highlight past dates?')).toBeTruthy();
-    expect(screen.getByText(/Added for you when it's sent: your name, “via Ada” and the app version/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Added for you when it's sent: your name \(your sign-in email if you have no name set\), “via Ada” and/,
+      ),
+    ).toBeTruthy();
     expect(screen.getByText('Priority').nextSibling?.textContent).toBe('high');
     expect(screen.getByText('Goes outside the app')).toBeTruthy();
   });
@@ -212,6 +216,27 @@ describe('ToolConfirmCard', () => {
         expect(within(details()).getByText(confirm.error)).toBeTruthy();
       unmount();
     }
+  });
+
+  it('a done that saved nothing new links the existing record; a tainted read says Done', () => {
+    const confirm: ConfirmState = {
+      phase: 'resolved',
+      decision: 'approve',
+      outcome: 'done',
+      result: { created: false, reason: 'An organization with this name already exists.' },
+      record: { title: 'Example Bakery', url: '/contacts/organizations/2' },
+    };
+    const { unmount } = render(
+      <MemoryRouter>
+        <ToolConfirmCard part={part({ confirm })} onDecide={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Nothing new was saved: An organization with this name already exists\./)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open the existing record: Example Bakery' })).toBeTruthy();
+    unmount();
+    const done: ConfirmState = { phase: 'resolved', decision: 'approve', outcome: 'done', result: {} };
+    render(<ToolConfirmCard part={part({ confirm: done, why: 'outside_content' })} onDecide={() => {}} />);
+    expect(screen.getByText('Done.')).toBeTruthy();
   });
 
   it('a deny says what the agent was told', () => {

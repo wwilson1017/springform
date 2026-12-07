@@ -6,6 +6,7 @@ Context-file reads and memory searches name each protected file their result car
 from backend.core import db, memory
 from backend.core.agent import history
 from backend.core.agent.spec import ToolSpec
+from backend.core.errors import Invalid
 from backend.core.memory import context_files, facts
 
 _AGENT = context_files.DEFAULT_AGENT  # simplification: handlers get no agent context, so tools act on Whisk's files
@@ -37,6 +38,8 @@ def _read_file(user, args: dict) -> dict:
 
 
 def _write_file(conn, user, args: dict) -> dict:
+    if not isinstance(args.get("drop_entries", False), bool):  # the card shows the value as given
+        raise Invalid("drop_entries must be true or false")
     f = context_files.write_in(
         conn,
         _AGENT,
@@ -44,7 +47,7 @@ def _write_file(conn, user, args: dict) -> dict:
         args["content"],
         user,
         allow_protected=True,
-        keep_entries=not args.get("drop_entries"),
+        keep_entries=not args.get("drop_entries", False),
     )
     return {k: f[k] for k in ("filename", "is_protected", "updated_at", "size_chars", "removed")} | {
         "memory_size": memory.context_size(conn, _AGENT)

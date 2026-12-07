@@ -94,18 +94,29 @@ export interface OutcomeContext {
   outside?: boolean;
 }
 
+/** A done result that saved nothing new (`created: false` with a `reason`, as a contact create that
+ * found the record already there returns): that reason. */
+export function nothingNew(state: ConfirmState): string | undefined {
+  const r = state.phase === 'resolved' && state.outcome === 'done' ? state.result : undefined;
+  if (r == null || typeof r !== 'object') return undefined;
+  const { created, reason } = r as { created?: unknown; reason?: unknown };
+  return created === false && typeof reason === 'string' ? reason : undefined;
+}
+
 /** The plain-words explanation each outcome gets on the card. */
 export function outcomeText(state: ConfirmState & { phase: 'resolved' }, ctx: OutcomeContext): string {
   const { agentName } = ctx;
   switch (state.outcome) {
-    case 'done':
-      return `${ctx.outside ? 'Done.' : 'Saved.'}${
+    case 'done': {
+      const noop = nothingNew(state);
+      return `${noop != null ? `Nothing new was saved: ${noop}` : ctx.outside ? 'Done.' : 'Saved.'}${
         state.ruleSaved === true
           ? ` ${agentName} won't ask again for this kind of change; change that in Settings › Account › Saved approvals.`
           : state.ruleSaved === false
             ? " “Don't ask me again” was not saved."
             : ''
       }`;
+    }
     case 'denied':
       return `Nothing was changed.${ctx.reason ? ` ${agentName} was told: “${ctx.reason}”` : ''}`;
     case 'error':

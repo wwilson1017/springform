@@ -2,11 +2,11 @@
 built by the server from the stored arguments and the tool's schema, never by the model.
 
 `preview(user, spec, args)` -> {"headline", "fields", "records"}:
-- `headline` is `spec.summary` with `{record}` replaced (str.replace) by the names of
-  `spec.targets(args)`: `the deal “Title”` when `user` may read it, else `a deal you can't see`;
+- `headline` is `spec.summary` (empty: "Run “<title>”.") with `{record}` replaced (str.replace) by the
+  names of `spec.targets(args)`: `the deal “Title”` when `user` may read it, else `a deal you can't see`;
   several join as "A, B and C"; none, or targets raising, gives "a record".
 - `fields`: one Field per top-level key of `args` (schema property order, then extra keys, which a
-  local schema with `properties` labels `Not a setting of this tool: “key”`):
+  schema with `properties` labels `Not a setting of this tool: “key”`):
   {name, label, kind, text, items, groups}. A scalar is `text`; a string whose property has
   `contentMediaType: "text/markdown"` is `markdown`; a list of scalars is `list` (`items`); an object
   is a `group` of one entry, a list of objects a `group` with one entry per item; nested keys follow
@@ -15,15 +15,16 @@ built by the server from the stored arguments and the tool's schema, never by th
 
 Ids: a key is a record id only when the schema's top-level `x-records` maps that key name (at any
 depth, and in change-list rows) to an entity type or a `spec.NAMERS` key. An int shows the record's name
-(read-checked), a list of ints a list of names. In a local tool, any object with a string `entity_type`
-and an int `entity_id` names that record, and `entity_type` shows the entity's label.
+(read-checked), a list of ints a list of names. In a local tool, an object whose schema declares both, with a
+string `entity_type` and an int `entity_id`, names that record, and `entity_type` shows the entity's label.
 
-Formatting (`_text`, never truncated): None and "" -> "(empty)"; bool -> Yes/No; an int (or integral float) under
-a key ending `_cents` -> `5,250.00` (` USD` when the same object has a 3-letter `currency`); `YYYY-MM-DD` ->
-`Fri, Jan 15, 2027`; a date-time `clock.normalize` accepts -> install-local `Mon, Nov 2, 2026, 9:00 AM`;
-an `enum` value -> underscores as spaces; else str(value). Labels: the property's own `title` unless
-it is pydantic's automatic one, else the humanized name (`owner_user_id` -> "Owner"). A remote
-spec's `x-records` and titles are ignored, so an outside schema cannot relabel or claim a record.
+Formatting (`_text`, never truncated): None and "" -> "(empty)"; bool -> Yes/No; an int (or integral float
+or numeric string) under a key ending `_cents` -> `5,250.00` (` USD` when the same object has a 3-letter
+`currency`); under a date key (`format` date/date-time, no schema, or a name ending at/on/date/close/due)
+`YYYY-MM-DD` -> `Fri, Jan 15, 2027` and a date-time `clock.normalize` accepts -> install-local
+`Mon, Nov 2, 2026, 9:00 AM`; an `enum` value -> underscores as spaces; else str(value). Labels: the
+property's own `title` unless it is pydantic's automatic one, else the humanized name (`owner_user_id` ->
+"Owner"). A remote spec's `x-records` and titles are ignored, so an outside schema cannot relabel or claim a record.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import logging
 import re
 from collections.abc import Callable
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from backend.core import clock, db, entities, localtime
@@ -46,6 +48,7 @@ logger = logging.getLogger(__name__)
 EMPTY = "(empty)"
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _DATETIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
+_DATE_KEY = re.compile(r"(^|_)(at|on|date|close|due)$")
 _SUFFIXES = ("_user_id", "_ids", "_id", "_cents")
 
 
@@ -129,17 +132,34 @@ def _when(value: str) -> str | None:
     return None
 
 
+def _cents(value) -> int | None:
+    """A `*_cents` value as an int field accepts it: 525000, 525000.0, "525000" or "525000.0"."""
+    try:
+        number = Decimal(value.strip()) if isinstance(value, str) else value
+        if isinstance(number, (int, float, Decimal)) and not isinstance(number, bool) and number == int(number):
+            return int(number)
+    except (InvalidOperation, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _dated(key: str, prop: dict) -> bool:
+    """Whether a string may show as a date: its property says so, it has none, or its name does."""
+    # simplification: our tools' date fields carry no `format`, so the name decides; upgrade: `format` on them.
+    return prop.get("format") in ("date", "date-time") or not prop or bool(_DATE_KEY.search(key))
+
+
 def _text(key: str, value, prop: dict, siblings: dict) -> str:
     if value is None or value == "":
         return EMPTY
     if isinstance(value, bool):
         return "Yes" if value else "No"
-    if key.endswith("_cents") and (_is_int(value) or isinstance(value, float) and value.is_integer()):
-        return _money(int(value), siblings.get("currency"))  # 525000.0 is accepted as 525000 cents
+    if key.endswith("_cents") and (cents := _cents(value)) is not None:
+        return _money(cents, siblings.get("currency"))  # the handler reads "525000.0" as 525000 cents
     if isinstance(value, str):
         if value in (prop.get("enum") or []):
             return value.replace("_", " ")
-        return _when(value) or value
+        return (_when(value) if _dated(key, prop) else None) or value
     if isinstance(value, (int, float)):
         return str(value)
     return json.dumps(value, default=str)
@@ -194,10 +214,9 @@ class _View:
     def label(self, key: str, prop: dict) -> str:
         return label(key, prop if self.titles else {}, self.records)
 
-    def text(self, key: str, value, prop: dict, siblings: dict) -> str:
-        """One scalar as the card shows it, record ids as names."""
+    def text(self, key: str, value, prop: dict, siblings: dict, pair: bool = False) -> str:
+        """One scalar as the card shows it, record ids as names; `pair`: its object declares entity_type/entity_id."""
         entity_type = self.records.get(key)
-        pair = self.titles  # a remote tool's entity_type/entity_id name its own records, not ours
         if pair and key == "entity_id" and isinstance(siblings.get("entity_type"), str):
             entity_type = siblings["entity_type"]
         if entity_type and _is_int(value):
@@ -211,12 +230,14 @@ class _View:
     def fields(self, schema: dict, args: dict) -> list[dict]:
         schema = self.resolve(schema)
         props = schema.get("properties") or {}
-        # A key a local schema does not declare is shown, under a label saying so, never as a setting.
-        strict = self.titles and isinstance(schema.get("properties"), dict)
+        # A key a schema does not declare is shown, under a label saying so, never as a setting.
+        strict = isinstance(schema.get("properties"), dict)
+        # A remote tool's entity_type/entity_id name its own records, not ours; a free-form object's are text.
+        pair = self.titles and {"entity_type", "entity_id"} <= props.keys()
         order = [k for k in props if k in args] + [k for k in args if k not in props]
-        return [self.field(k, args[k], props.get(k, {}), args, strict and k not in props) for k in order]
+        return [self.field(k, args[k], props.get(k, {}), args, strict and k not in props, pair) for k in order]
 
-    def field(self, key: str, value, prop, siblings: dict, undeclared: bool = False) -> dict:
+    def field(self, key: str, value, prop, siblings: dict, undeclared: bool = False, pair: bool = False) -> dict:
         prop = self.resolve(prop)
         out: dict[str, Any] = {
             "name": key,
@@ -233,11 +254,11 @@ class _View:
             out.update(kind="group", groups=[self.fields(item, v) for v in value])
         elif isinstance(value, list) and value:
             item = self.resolve(prop.get("items"))
-            out.update(kind="list", items=[self.text(key, v, item, siblings) for v in value])
+            out.update(kind="list", items=[self.text(key, v, item, siblings, pair) for v in value])
         elif isinstance(value, str) and value and prop.get("contentMediaType") == "text/markdown":
             out.update(kind="markdown", text=value)
         else:
-            out["text"] = self.text(key, value, prop, siblings)
+            out["text"] = self.text(key, value, prop, siblings, pair)
         return out
 
 
@@ -273,7 +294,10 @@ def preview_in(conn: db.Conn, user: User, spec: ToolSpec, args) -> dict:
         else f"{_article(r['label'])} {r['label']} you can't see"
         for r in records
     ]
-    headline = spec.summary.replace("{record}", _joined(names) if names else "a record")
+    summary = (
+        spec.summary or f"Run “{spec.title or spec.name.replace('_', ' ').capitalize()}”."
+    )  # a fork tool may have none
+    headline = summary.replace("{record}", _joined(names) if names else "a record")
     if isinstance(args, dict):
         fields = view.fields(spec.input_schema, args)
     else:

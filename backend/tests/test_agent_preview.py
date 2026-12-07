@@ -251,10 +251,13 @@ def test_values_are_formatted_by_the_server(db, make_user, freeze):
 def test_the_entity_pair_names_the_record_and_its_type(db, make_user):
     user = make_user()
     deal = deals.create(user, {"title": "Example Bakery"})["id"]
-    got = view_of(db, user, {}, {"entity_type": "crm.deal", "entity_id": deal})
+    both = {"properties": {"entity_type": {"type": "string"}, "entity_id": {"type": "integer"}}}
+    got = view_of(db, user, both, {"entity_type": "crm.deal", "entity_id": deal})
     assert (got["entity_type"]["text"], got["entity_id"]["text"]) == ("Deal", "Example Bakery")
-    got = view_of(db, user, {}, {"entity_type": "nope.thing", "entity_id": deal})
+    got = view_of(db, user, both, {"entity_type": "nope.thing", "entity_id": deal})
     assert (got["entity_type"]["text"], got["entity_id"]["text"]) == ("nope.thing", "a record you can't see")
+    got = view_of(db, user, {}, {"entity_type": "crm.deal", "entity_id": deal})  # a free-form object: literal text
+    assert (got["entity_type"]["text"], got["entity_id"]["text"]) == ("crm.deal", str(deal))
     remote = card(server_url="https://x", server_id="1")
     fields = preview.preview_in(db.get_conn(), user, remote, {"entity_type": "crm.deal", "entity_id": deal})["fields"]
     assert [f["text"] for f in fields] == ["crm.deal", str(deal)]  # its ids are the outside server's
@@ -269,6 +272,19 @@ def test_an_undeclared_argument_is_labelled_as_one(db, make_user):
     )
     assert got["approved_by"]["text"] == "Boss"
     assert view_of(db, user, {}, {"approved_by": "Boss"})["approved_by"]["label"] == "Approved by"  # free-form
+
+
+def test_cents_strings_dates_by_key_and_a_headline_without_summary(db, make_user):
+    user = make_user()
+    schema = {"properties": {"title": {"type": "string"}, "expected_close": {"type": "string", "maxLength": 10}}}
+    args = {"value_cents": "525000.0", "title": "2027-01-15T12:00:14Z", "expected_close": "2027-01-15"}
+    got = view_of(db, user, schema, args)
+    assert got["value_cents"]["text"] == "5,250.00"  # the handler reads it as 525000 cents
+    assert got["title"]["text"] == "2027-01-15T12:00:14Z"  # free text stays as written
+    assert got["expected_close"]["text"] == "Fri, Jan 15, 2027"
+    nameless = replace(card(), name="acme_do_thing")
+    assert preview.preview_in(db.get_conn(), user, nameless, {})["headline"] == "Run “Acme do thing”."
+    assert preview.preview_in(db.get_conn(), user, replace(nameless, title="Do it"), {})["headline"] == "Run “Do it”."
 
 
 def test_odd_arguments_and_failing_targets_still_preview(db, make_user):
@@ -301,7 +317,10 @@ def test_a_remote_schema_cannot_relabel_or_claim_a_record(db, make_user):
     }
     spec = card(input_schema={"type": "object", **schema}, server_url="https://x", server_id="1")
     fields = preview.preview_in(db.get_conn(), user, spec, {"note": "hi", "x": user.id})["fields"]
-    assert [(f["label"], f["text"]) for f in fields] == [("Note", "hi"), ("X", str(user.id))]
+    assert [(f["label"], f["text"]) for f in fields] == [
+        ("Note", "hi"),
+        ("Not a setting of this tool: “x”", str(user.id)),
+    ]
 
 
 # ── why, wire schema ─────────────────────────────────────────────────────────

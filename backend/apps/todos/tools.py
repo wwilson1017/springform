@@ -8,7 +8,7 @@ from dataclasses import replace
 from pydantic import ValidationError
 
 from backend.apps.todos import service
-from backend.apps.todos.common import MAX_BULK
+from backend.apps.todos.common import MAX_BULK, validate_repeat
 from backend.apps.todos.models import AreaIn, AreaPatch, ItemIn, ItemPatch, ProjectIn, ProjectPatch
 from backend.core.agent import history
 from backend.core.agent.spec import NAMERS, RECORDS_KEY, ROUTINE, ToolSpec, calling_client, records_in
@@ -130,8 +130,8 @@ REPEATS_NOTE = "{n} repeating todos get their next occurrence; Undo cannot take 
 def _spawning(conn, ids: list[int], fields: dict) -> set[int]:
     """The todos these fields take to done that will spawn their next occurrence: an effect a change
     list's rows do not show."""
-    if fields.get("status") != "done" or not fields.get("repeat", True):
-        return set()
+    if fields.get("status") != "done" or ("repeat" in fields and not validate_repeat(fields["repeat"])):
+        return set()  # "none" or "" clears the repeat
     repeats = "1" if "repeat" in fields else "coalesce(repeat, '') != ''"  # the repeat it will have
     rows = conn.execute(
         f"""SELECT id FROM todos_items WHERE id IN (SELECT value FROM json_each(?))
