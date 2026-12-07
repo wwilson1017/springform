@@ -36,7 +36,7 @@ class Entity:
 | `searchable` | Searchable columns. |
 | `archived_column` | Column holding the archive marker, if any. |
 | `revert_in(conn, user, id, old, new)` | The Undo of a Whisk change list (`agent.md` §6): put back the fields in `old`, `{field: value}` exactly as this entity's own `record_changes_in` calls logged them, through the app's service (so the change log, and the timeline when the type has one, record the revert). Raise `Conflict(entities.REVERT_CHANGED)` when the record no longer holds `new`, the values the list applied (an edit the change log did not see, such as a Todos context rename), and another `AppError` when the record cannot take `old`. Core authorizes the record for write first. `None`: its change lists cannot be undone. |
-| `record_services` | Defaults to `True`. With `False`, notes and @mentions, files, custom-field definitions and values, and record reminders refuse the type with 404. Whisk's `core_add_note` and `core_set_reminder` refuse it, Settings → Custom fields omits it, and `record_changes_in` skips its timeline entry. The type keeps the change log, Whisk change lists and Undo, titles, links and notifications. Set it when the type is first registered: core does not hide or clean up notes, files, field definitions or reminders stored while it was on. |
+| `record_services` | Defaults to `True`. With `False`, notes and @mentions, files, custom-field definitions and values, and record reminders refuse the type with 404. Whisk's `core_add_note` and `core_set_reminder` refuse it, Settings → Custom fields omits it, and `record_changes_in` and `add_system_in` skip its timeline entry. The type keeps the change log, Whisk change lists and Undo, titles, links and notifications. Set it when the type is first registered: changing it leaves stored notes, files, field definitions and reminders in place, but the record services stop serving them. |
 
 Apps register entities in `entities.py` as `ENTITIES = [Entity(...)]`. Core registers `core.person` and `core.organization`.
 
@@ -187,7 +187,6 @@ The "search" surface is the two search endpoints that exist: `GET /api/core/cont
 
 ## Tests that pin this
 
-- `test_record_services_optout.py` checks that shared record services refuse an opted-out type while ordinary record authorization and Undo still work.
 - Two members: private todo invisible through todos, timeline, files, fields, reminders, search, reports and titles; also change log, mention delivery and a reminder fired after the todo went private.
 - A member calling an admin-only app's API directly gets 403; `require_admin` 403.
 - Download refused without `can_read`, served as attachment.

@@ -125,3 +125,10 @@ def test_record_changes_in_still_fires_the_hooks(opted_out, monkeypatch):
     assert core_db.one("SELECT id FROM core_timeline WHERE entity_type = ?", (T,)) is None
     outbox.drain()
     assert durable == [{"entity_type": T, "entity_id": item, "changes": changes, "user_id": user_id}]
+
+
+def test_add_system_in_writes_nothing(opted_out):
+    _, item = opted_out
+    with core_db.transaction() as conn:
+        assert timeline.add_system_in(conn, T, item, "Merged #9 into this record.") is None
+    assert core_db.one("SELECT id FROM core_timeline WHERE entity_type = ?", (T,)) is None

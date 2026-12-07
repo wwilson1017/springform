@@ -4,7 +4,7 @@ Listing entries and adding notes go through `entities.authorize_serviced` (a not
 record). `record_changes_in` is how a service reports an edit it already authorized: one
 `field_change` timeline row, one change-log row per changed field, the sync on_record_changed
 subscribers, and the durable after_record_changed outbox rows, all in the caller's transaction.
-For an opted-out type, only the timeline row is omitted.
+For an opted-out type, only the timeline row is omitted, and `add_system_in` writes nothing.
 
 Mentions: a note body names users as `@[Name](user:ID)`. `add_note_in` stores a
 core_timeline_mentions row for each mentioned active human user who can read the record, and
@@ -68,9 +68,12 @@ def _insert_in(
     return _entry(conn.execute(f"{_SELECT} WHERE t.id = ?", (cur.lastrowid,)).fetchone())
 
 
-def add_system_in(conn: db.Conn, entity_type: str, entity_id: int, body: str) -> dict:
+def add_system_in(conn: db.Conn, entity_type: str, entity_id: int, body: str) -> dict | None:
     """A `system` row reporting something core did to the record (a merge), authored by the system
-    principal. No authorize: the caller already authorized the action it reports."""
+    principal. No authorize: the caller already authorized the action it reports. Writes nothing and
+    returns None for an opted-out type."""
+    if not entities.get(entity_type).record_services:
+        return None
     return _insert_in(conn, entity_type, entity_id, "system", body, None, SYSTEM_USER_ID)
 
 

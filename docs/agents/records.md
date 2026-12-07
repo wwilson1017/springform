@@ -5,7 +5,7 @@
 
 Every service checks `entities.authorize` before touching a record (`authorization.md`). Every service and published function comes as `fn` / `fn_in(conn, …)` (`database-and-transactions.md`), with these exceptions: `timeline.api.list_for` has no `_in` form, `record_changes_in` and `add_system_in` have only the `_in` form, and a report's `run` needs none because it opens no transaction. Most services live in `backend/core/<service>/{service.py, api.py, router.py}`. Two do not: the change-log writer is the single module `backend/core/changelog.py`, with its route in `backend/core/platform/`, and reports are `backend/core/reports/{registry.py, service.py, router.py}` with no `api.py` (apps import `Report` from `backend.core.reports.registry`).
 
-The timeline, files, custom fields and record reminders use `entities.authorize_serviced` or `get_serviced`. They refuse a type registered with `Entity(record_services=False)` with 404 (`authorization.md` §1). The type keeps the change log (§8), change lists and Undo, titles, links and notifications. Saved views and reports work as usual. An app that opts a type out omits the record panels from its pages and avoids calling `add_system_in` for that type.
+The timeline, files, custom fields and record reminders use `entities.authorize_serviced` or `get_serviced`. They refuse a type registered with `Entity(record_services=False)` with 404 (`authorization.md` §1). The type keeps the change log (§8), change lists and Undo, titles, links and notifications. Saved views and reports work as usual. An app that opts a type out omits the record panels from its pages; `add_system_in` writes nothing for that type.
 
 ## 1. Timeline
 
@@ -337,7 +337,6 @@ Core pages, nav and settings come through the shell seams: `routes.tsx` (`report
 
 ## Tests that pin this
 
-- `test_record_services_optout.py` covers record-service refusals and checks that edits and Undo write change-log rows and edits still fire both changed hooks.
 - `record_changes_in` writes one timeline row + one change-log row per changed field and fires the hook after commit.
 - File upload round-trips sha256, dedupes, a fresh blob survives `sweep`, an unreferenced blob survives 6 days and goes at 8.
 - A deterministic interleaving (sweep claims the lock, an upload of the same bytes waits, sweep deletes, upload republishes) ends with the file present and referenced.
