@@ -220,14 +220,14 @@ def contract_problems(app_dir: Path, tmp_path: Path) -> list[str]:
                 )
     columns = {o["name"]: o["columns"] for o in objects}
 
-    entity_types = set()
-    for e in getattr(mods.get("entities"), "ENTITIES", []):
-        entity_types.add(e.type)
+    app_entities = getattr(mods.get("entities"), "ENTITIES", [])
+    entity_types = {e.type for e in app_entities}
+    for e in app_entities:
         if not e.type.startswith(f"{slug}.") or e.table not in owned_tables:
             p.append(f"entity {e.type!r} on {e.table!r} must be {slug}.<name> on a table {slug} owns")
 
     if "fields" in mods:
-        allowed = {e.type for e in entities.CORE_ENTITIES} | entity_types
+        allowed = {e.type for e in (*entities.CORE_ENTITIES, *app_entities) if e.record_services}
         declared = getattr(mods["fields"], "FIELDS", None)
         p += [f"fields.py: {x}" for x in fields_service.spec_problems(slug, declared, allowed)]
 
@@ -330,7 +330,7 @@ def test_bad_app_breaks_every_rule(tmp_path):
         r"service\.py: imports backend\.apps\.example\.service",
         r"service\.py: imports backend\.core\.agent\.history",
         r"fields\.py: field 'tier' on 'core\.person' must be keyed bad_app_<name>",
-        r"fields\.py: field 'bad_app_size': entity type 'example\.widget' is not a core entity",
+        r"fields\.py: field 'bad_app_size': entity type 'example\.widget' is not a core entity or one of bad_app's entities that take custom fields",
         r"fields\.py: field 'bad_app_size': type must be one of",
         r"fields\.py: field 'bad_app_level': entity_type, key, label and type are text",
         r"fields\.py: field 'bad_app_tier': options: 1 to",
@@ -580,7 +580,8 @@ def test_publishes_is_checked_at_boot(tmp_path):
         registry.mount_app(FastAPI(), registry.App(manifest, tmp_path, modules))
 
 
-def test_fields_are_checked_at_boot(tmp_path):
+def test_fields_are_checked_at_boot(tmp_path, monkeypatch):
+    monkeypatch.setattr(entities, "_ENTITIES", dict(entities._ENTITIES))
     manifest = AppManifest.model_validate(_manifest())
     router = SimpleNamespace(router=APIRouter())
     bad: dict[str, Any] = {
@@ -592,6 +593,18 @@ def test_fields_are_checked_at_boot(tmp_path):
     no_list: dict[str, Any] = {"router": router, "fields": SimpleNamespace()}  # a fields.py without FIELDS
     with pytest.raises(AppContractError, match="FIELDS must be a list"):
         registry.mount_app(FastAPI(), registry.App(manifest, tmp_path, no_list))
+    thing = entities.Entity(
+        "widgets.thing", "widgets_things", "Thing", "Things", str, lambda conn, ids: {}, record_services=False
+    )
+    opted_out: dict[str, Any] = {
+        "router": router,
+        "entities": SimpleNamespace(ENTITIES=[thing]),
+        "fields": SimpleNamespace(FIELDS=[FieldSpec(thing.type, "widgets_size", "Size", "text")]),
+    }
+    with pytest.raises(
+        AppContractError, match="is not a core entity or one of widgets's entities that take custom fields"
+    ):
+        registry.mount_app(FastAPI(), registry.App(manifest, tmp_path, opted_out))
 
 
 def app_models(app_dir: Path) -> dict[str, type[BaseModel]]:

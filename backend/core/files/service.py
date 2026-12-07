@@ -94,7 +94,7 @@ def _authorized_row_in(conn: db.Conn, user: User, file_id: int, action: entities
     row = conn.execute("SELECT * FROM core_files WHERE id = ?", (file_id,)).fetchone()
     if row is None:
         raise NotFound()
-    entities.authorize(user, conn, row["entity_type"], row["entity_id"], action)
+    entities.authorize_serviced(user, conn, row["entity_type"], row["entity_id"], action)
     return dict(row)
 
 
@@ -127,7 +127,7 @@ def hold_blob_in(conn: db.Conn, staged: storage.Staged) -> None:
 
 def list_for_in(conn: db.Conn, user: User, entity_type: str, entity_id: int) -> list[dict]:
     """Newest first."""
-    entities.authorize(user, conn, entity_type, entity_id, "read")
+    entities.authorize_serviced(user, conn, entity_type, entity_id, "read")
     rows = conn.execute(
         f"{_SELECT} WHERE f.entity_type = ? AND f.entity_id = ? ORDER BY f.created_at DESC, f.id DESC",
         (entity_type, entity_id),
@@ -161,7 +161,7 @@ def _publish_in(
     staged: storage.Staged,
     thumb: bytes | None,
 ) -> tuple[dict, bool]:
-    entities.authorize(user, conn, entity_type, entity_id, "write")
+    entities.authorize_serviced(user, conn, entity_type, entity_id, "write")
     now, name = clock.now_iso(), normalize_filename(filename)
     hold_blob_in(conn, staged)
     cur = conn.execute(
@@ -192,7 +192,7 @@ def upload(
 ) -> tuple[dict, bool]:
     """Attach the bytes read from `src`. Returns (file, created); created is False when the record
     already had these bytes, and that existing row is returned."""
-    entities.authorize(user, db.get_conn(), entity_type, entity_id, "write")  # refuse before touching the disk
+    entities.authorize_serviced(user, db.get_conn(), entity_type, entity_id, "write")  # refuse before touching the disk
     with _staged(src) as (staged, thumb), db.transaction() as conn:
         return _publish_in(conn, user, entity_type, entity_id, filename, mime_type, staged, thumb)
 
@@ -208,7 +208,7 @@ def upload_in(
 ) -> tuple[dict, bool]:
     """upload() in the caller's transaction. Staging and the thumbnail then run under the write
     lock, so prefer upload() when not already in one."""
-    entities.authorize(user, conn, entity_type, entity_id, "write")
+    entities.authorize_serviced(user, conn, entity_type, entity_id, "write")
     with _staged(src) as (staged, thumb):
         return _publish_in(conn, user, entity_type, entity_id, filename, mime_type, staged, thumb)
 
