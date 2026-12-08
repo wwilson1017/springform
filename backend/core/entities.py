@@ -6,6 +6,8 @@ owns. Every core service and router calls `authorize` before touching a record:
 - readable but the action is "write" and not writable -> Forbidden (403)
 - the system principal never writes, whatever the entity's can_write says
 
+Notes, files, custom fields and reminders use `get_serviced` and `authorize_serviced` to check the type's opt-out.
+
 Hooks (docs/agents/authorization.md):
 - sync, in the caller's transaction, cheap bookkeeping only; a failing subscriber rolls the
   whole write back: on_entity_deleted(conn, type, id), on_entity_merged(conn, type, target_id,
@@ -76,6 +78,9 @@ class Entity:
     # values the list applied (an edit the change log did not see), and another AppError when the
     # record cannot take `old`. None: its change lists cannot be undone.
     revert_in: Callable[[Conn, User, int, dict, dict], None] | None = None
+    # An opted-out type keeps the change log, change lists and Undo, titles and links.
+    # Notes, files, custom fields and reminders refuse it, and its edits write no timeline row.
+    record_services: bool = True
 
     @property
     def app(self) -> str:
@@ -148,6 +153,14 @@ def get(entity_type: str) -> Entity:
         raise NotFound(f"unknown entity type {entity_type!r}") from None
 
 
+def get_serviced(entity_type: str) -> Entity:
+    """Look up a type that accepts notes, files, custom fields and reminders."""
+    entity = get(entity_type)
+    if not entity.record_services:
+        raise NotFound(f"{entity_type} does not take notes, files, custom fields or reminders")
+    return entity
+
+
 def exists(conn: Conn, entity_type: str, entity_id: int) -> bool:
     entity = get(entity_type)
     return conn.execute(f"SELECT 1 FROM {entity.table} WHERE id = ?", (entity_id,)).fetchone() is not None
@@ -169,6 +182,12 @@ def authorize(user: User, conn: Conn, entity_type: str, entity_id: int, action: 
     if action == "write" and (user.role == "system" or not entity.can_write(user, conn, entity_id)):
         raise Forbidden()
     return entity
+
+
+def authorize_serviced(user: User, conn: Conn, entity_type: str, entity_id: int, action: Action = "read") -> Entity:
+    """Check the type accepts record services before authorizing access to the record."""
+    get_serviced(entity_type)
+    return authorize(user, conn, entity_type, entity_id, action)
 
 
 def url_for(entity_type: str, entity_id: int) -> str:

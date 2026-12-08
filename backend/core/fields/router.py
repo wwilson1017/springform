@@ -42,8 +42,12 @@ class ValuesIn(BaseModel):
 
 @router.get("/entity-types", response_model=list[models.FieldEntityType])
 def list_field_entity_types(user: User = Depends(current_user)) -> list[dict]:
-    """Every registered entity type, for the admin's field-definition picker."""
-    return [{"type": e.type, "label": e.label, "label_plural": e.label_plural} for e in entities.all_entities()]
+    """Every registered entity type that takes custom fields, for the admin's field-definition picker."""
+    return [
+        {"type": e.type, "label": e.label, "label_plural": e.label_plural}
+        for e in entities.all_entities()
+        if e.record_services
+    ]
 
 
 @router.get("/definitions", response_model=list[models.FieldDefinition])

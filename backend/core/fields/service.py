@@ -1,10 +1,10 @@
-"""Custom fields: extra fields on any registered entity, and their values.
+"""Custom fields: extra fields on entities that accept record services, and their values.
 
 Definitions are admin-defined, or declared by an app in its `fields.py` (`FIELDS`) and
 reconciled at every boot by `sync_declared_in`. An app's field keeps its label, options and
 required from the declaration; an admin may only hide or reorder it. Definitions are never deleted: DELETE archives one, which hides it and its
-values until it is restored. Values are read after `entities.authorize(read)` and written after
-`authorize(write)`. Every change goes through `timeline.record_changes_in` with before/after keyed
+values until it is restored. Values are read after `entities.authorize_serviced(read)` and written after
+`authorize_serviced(write)`. Every change goes through `timeline.record_changes_in` with before/after keyed
 `field.<key>`, so the timeline, the change log and the on_record_changed hooks all see it.
 
 A value is stored as JSON. Per type:
@@ -120,7 +120,7 @@ def _options(field_type: str, options: Sequence | None) -> str | None:
 
 def list_definitions_in(conn: db.Conn, entity_type: str, include_archived: bool = False) -> list[dict]:
     """An entity type's definitions in display order. Any member may list them."""
-    entities.get(entity_type)
+    entities.get_serviced(entity_type)
     archived = "" if include_archived else " AND archived_at IS NULL"
     rows = conn.execute(
         f"SELECT {_COLUMNS} FROM core_field_definitions WHERE entity_type = ?{archived} ORDER BY position, id",
@@ -139,7 +139,7 @@ def create_definition_in(conn: db.Conn, user: User, data: dict) -> dict:
     never change afterwards."""
     _require_admin(user)
     entity_type, field_type = data.get("entity_type") or "", data.get("type")
-    entities.get(entity_type)
+    entities.get_serviced(entity_type)
     if field_type not in TYPES:
         raise Invalid(f"type: one of {', '.join(TYPES)}")
     label = _label(data.get("label"))
@@ -242,7 +242,10 @@ def spec_problems(slug: str, specs: Any, entity_types: set[str]) -> list[str]:
         if not _KEY.fullmatch(key) or not key.startswith(f"{slug}_"):
             problems.append(f"field {key!r} on {entity_type!r} must be keyed {slug}_<name>")
         if entity_type not in entity_types:
-            problems.append(f"field {key!r}: entity type {entity_type!r} is not a core entity or one of {slug}'s")
+            problems.append(
+                f"field {key!r}: entity type {entity_type!r} is not a core entity or one of {slug}'s entities "
+                "that take custom fields"
+            )
         if spec.type not in TYPES:
             problems.append(f"field {key!r}: type must be one of {', '.join(TYPES)}")
         else:
@@ -382,7 +385,7 @@ def _valid_in(conn: db.Conn, definition: dict, value: Any) -> bool:
 
 def values_for_in(conn: db.Conn, user: User, entity_type: str, entity_id: int) -> dict[str, Any]:
     """{key: value} of the record's set values (archived definitions left out)."""
-    entities.authorize(user, conn, entity_type, entity_id, "read")
+    entities.authorize_serviced(user, conn, entity_type, entity_id, "read")
     return _values_in(conn, entity_type, entity_id)
 
 
@@ -396,7 +399,7 @@ def set_values_in(
     """Set some of a record's values ({key: value}; null, "" or [] clears) and return all of
     them. All or nothing: an unknown or archived key, or a value of the wrong type, changes
     nothing. Changed values are reported through timeline.record_changes_in."""
-    entities.authorize(user, conn, entity_type, entity_id, "write")
+    entities.authorize_serviced(user, conn, entity_type, entity_id, "write")
     if len(values) > MAX_WRITE:
         raise Invalid(f"values: at most {MAX_WRITE} per write")
     definitions = {
