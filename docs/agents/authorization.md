@@ -52,6 +52,8 @@ Entity type strings are `<slug>.<name>`; core's use `core.`. The format is enfor
 | `core.organization` | core | Any active member. |
 | `crm.deal` | `crm` | Any member. |
 | `todos.item` | `todos` | The Todos permission model (§6 below). |
+| `todos.project` | `todos` | The Todos permission model. `record_services=False`. |
+| `todos.area` | `todos` | The Todos permission model. `record_services=False`. |
 | `example.widget` | `example` | Read: anyone unless the widget is private, then only its owner. Write: the owner or an admin. |
 
 ## 2. Functions

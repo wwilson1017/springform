@@ -86,6 +86,36 @@ def test_a_private_todo_is_invisible_to_another_member_on_every_surface(login_as
     assert owner.get(url).json()["title"] == "Secret plan"
 
 
+@pytest.mark.parametrize("kind,create", [("project", service.create_project), ("area", service.create_area)])
+def test_container_authorization_follows_visibility(two, kind, create):
+    owner, other = two
+    private = create(owner, "My work", visibility="private")["id"]
+    team = create(owner, "Shared work", visibility="team")["id"]
+    conn = core_db.get_conn()
+    for action in ("read", "write"):
+        with pytest.raises(NotFound):
+            entities.authorize(other, conn, f"todos.{kind}", private, action)
+        entities.authorize(owner, conn, f"todos.{kind}", private, action)
+        for member in (owner, other):
+            entities.authorize(member, conn, f"todos.{kind}", team, action)
+
+
+@pytest.mark.parametrize("kind", ["project", "area"])
+def test_container_edits_write_change_history_without_record_services(login_as, kind):
+    member = login_as("member")
+    path = f"{API}/{kind}s"
+    row_id = member.post(path, json={"name": "Spring menu"}).json()["id"]
+    assert member.patch(f"{path}/{row_id}", json={"name": "Summer menu"}).status_code == 200
+    target = (f"todos.{kind}", row_id)
+    assert core_db.rows("SELECT field FROM core_change_log WHERE entity = ? AND entity_id = ?", target) == [
+        {"field": "name"}
+    ]
+    assert core_db.rows("SELECT id FROM core_timeline WHERE entity_type = ? AND entity_id = ?", target) == []
+    note = {"entity_type": target[0], "entity_id": row_id, "body": "Shopping list"}
+    assert member.post("/api/core/timeline", json=note).status_code == 404
+    assert entities.get(target[0]).record_services is False
+
+
 def test_a_team_todo_is_every_members_to_edit_complete_and_reassign(login_as):
     a, b = login_as("member"), login_as("member")
     url = f"{API}/items/{a.post(f'{API}/items', json={'title': 'Restock', 'visibility': 'team'}).json()['id']}"
@@ -288,6 +318,12 @@ def test_deactivation_hides_private_todos_until_an_admin_transfers_them(login_as
         "projects": 1,
         "areas": 1,
     }
+    for kind, row_id in (("project", project["id"]), ("area", area["id"])):
+        [owner_change] = core_db.rows(
+            "SELECT old, new, user_id FROM core_change_log WHERE entity = ? AND entity_id = ? AND field = 'owner_user_id'",
+            (f"todos.{kind}", row_id),
+        )
+        assert owner_change == {"old": str(lid), "new": str(hid), "user_id": admin.user["id"]}
     got = heir.get(f"{API}/items/{secret['id']}").json()
     assert (got["owner_user_id"], got["assignee_user_id"], got["project_name"], got["area_name"]) == (
         hid,
@@ -331,9 +367,37 @@ def test_a_merged_record_repoints_its_todos_and_a_deleted_one_unlinks_them(two):
         service.list_for_record(me, "core.person", 999)
 
 
+def test_generic_todo_links_accept_todos_and_refuse_containers(login_as):
+    member = login_as("member")
+    path = f"{API}/items"
+    for kind in ("project", "area"):
+        row_id = member.post(f"{API}/{kind}s", json={"name": "Kitchen"}).json()["id"]
+        refused = member.post(path, json={"title": "Order flour", "entity_type": f"todos.{kind}", "entity_id": row_id})
+        assert refused.status_code == 422
+        assert refused.json()["detail"] == "entity: put a todo in a project or area with project_id or area_id"
+    item = member.post(path, json={"title": "Order flour"}).json()["id"]
+    linked = member.post(path, json={"title": "Check delivery", "entity_type": "todos.item", "entity_id": item}).json()
+    assert (linked["entity_type"], linked["entity_id"]) == ("todos.item", item)
+
+
+def test_deleting_a_project_marks_its_history_deleted_and_leaves_its_todos_loose(two):
+    owner, _ = two
+    project = service.create_project(owner, "Spring menu")["id"]
+    item = service.create_item(owner, "Order flour", project_id=project)["id"]
+    service.update_container(owner, "project", project, {"name": "Summer menu"})
+    service.delete_container(owner, "project", project)
+    [change] = core_db.rows(
+        "SELECT deleted_at FROM core_change_log WHERE entity = 'todos.project' AND entity_id = ?", (project,)
+    )
+    assert change["deleted_at"] is not None
+    assert service.get_item(owner, item)["project_id"] is None
+
+
 def test_an_app_reset_leaves_sqlite_sequence_alone(login_as):
     member = login_as("member")
-    old = member.post(f"{API}/items", json={"title": "old"}).json()
+    area = member.post(f"{API}/areas", json={"name": "Kitchen"}).json()
+    project = member.post(f"{API}/projects", json={"name": "Spring menu", "area_id": area["id"]}).json()
+    old = member.post(f"{API}/items", json={"title": "old", "project_id": project["id"]}).json()
     member.post("/api/core/timeline", json={"entity_type": "todos.item", "entity_id": old["id"], "body": "a note"})
     since = member.get(f"{API}/changes").json()["next_since_rev"]
 
