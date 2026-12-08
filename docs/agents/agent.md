@@ -75,8 +75,8 @@ what its source names. A tool whose result names no record says so with `reads=l
 `test_every_live_tool_names_the_records_it_returns` walks the registry `registry.install` builds (and checks
 every contribution-level `tools.py`, `backend/core/<pkg>/` and `<apps>/<app>/`, was discovered), and fails for any local tool,
 an `untrusted_source` included, that declares no `reads`.
-`history.READERS` takes a `can_read(user, conn, id)` for a kind of row that is not a registered
-entity. Todos projects and areas first require the owning app's roles, as for its entities. A
+`history.READERS` takes a per-type `can_read(user, conn, id)`. Replay checks the app's live roles
+before using its reader, including for Todos projects and areas. A
 `core.` kind has no app-role step. For `core.context_file`, `context_files.readable` uses the live
 `_can_read` gate for the protected file.
 
@@ -299,7 +299,7 @@ A pending card's `preview` (headline, labelled fields, records; `models.ToolPrev
 
 ### Change lists and Undo
 
-A tool opts in with `change_list=True`: the bulk tools and single-record edits of deals and todos; project and area edits log no change rows, so cannot. Its rows are what its own write path reports to `core_change_log` (`timeline.record_changes_in`), read by the server: `{entity_type, entity_id, field, old, new}`, with titles, `label`, `old_text` and `new_text` made per read.
+A tool opts in with `change_list=True`: the bulk tools and single-record edits of deals, todos, projects and areas. Its rows are what its own write path reports to `core_change_log` (`timeline.record_changes_in`), read by the server: `{entity_type, entity_id, field, old, new}`, with titles, `label`, `old_text` and `new_text` made per read.
 
 - **A card** (the call needs one: taint, `hides_when`, or not routine): `execute.dry_run` authorizes the targets, runs `handler_in`, reads the change-log rows it wrote and rolls the transaction back. A call that raises, or changes nothing, is refused with the reason before any card (`NOTHING_TO_CHANGE`, or the result's `errors` when only those came back). Otherwise `change_lists.stage` inserts the pending run and its list in one transaction with the change-log mark the dry run started from, and the `confirm` event carries `change_list: {changes, records}`. The card lists the rows (`GET /api/agent/change-lists/{tool_run_id}`), and Approve waits until they loaded.
 - **Apply**: Approve runs the tool for real in (d)'s transaction; `record_applied_in` then refuses the whole run (`error`, "These records changed since the card was shown, so nothing was changed. Ask again.") when a listed record has a change-log row since the mark, or the run's rows differ from the listed ones (old and new values compared, bar `_at` stamps). A call that runs at once records its rows as applied, and its `tool_end` carries `change_list: true`. MCP runs record none.

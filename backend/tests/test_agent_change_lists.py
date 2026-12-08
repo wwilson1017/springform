@@ -447,11 +447,63 @@ def test_a_repeating_todo_says_on_its_card_that_it_comes_back(login_as, tool, ar
     assert got["notes"] == [REPEATS_NOTE.format(n=1)]
 
 
-def test_a_project_edit_keeps_a_plain_card(login_as):
-    a = login_as("member")
-    project = todos.create_project(a.principal, "Spring menu")["id"]
-    [card] = of(call(a, tainted_chat(a), "todos_update_project", {"id": project, "name": "Summer menu"}), "confirm")
-    assert "change_list" not in card
-    assert card["preview"]["fields"][0] == {
-        "name": "id", "label": "Project", "kind": "text", "text": "Spring menu", "items": [], "groups": []
-    }  # fmt: skip
+@pytest.mark.parametrize("kind,label", [("project", "project"), ("area", "area of focus")])
+def test_a_project_or_area_edit_lists_its_changes_and_can_be_undone(login_as, kind, label):
+    member = login_as("member")
+    path = f"/api/todos/{kind}s"
+    row_id = member.post(path, json={"name": "Spring menu"}).json()["id"]
+    args = {"id": row_id, "name": "Summer menu"}
+    [card] = of(call(member, tainted_chat(member), f"todos_update_{kind}", args), "confirm")
+    assert card["change_list"] == {"changes": 1, "records": 1}
+    assert card["preview"]["headline"] == f"Change the {label} “Spring menu”."
+    changes = f"/api/agent/change-lists/{card['tool_run_id']}"
+    staged = member.get(changes).json()
+    assert staged["status"] == "staged"
+    assert [(r["label"], r["old_text"], r["new_text"]) for r in staged["rows"]] == [
+        ("Name", "Spring menu", "Summer menu")
+    ]
+    record = f"{path}/{row_id}"
+    assert member.get(record).json()["name"] == "Spring menu"
+    result = confirm(member, card["tool_run_id"])
+    assert result["status"] == "done"
+    assert result["record"] == {
+        "title": "Summer menu",
+        "url": f"/todos/projects/{row_id}" if kind == "project" else "/todos/areas",
+    }
+    assert member.get(record).json()["name"] == "Summer menu"
+    assert member.post(f"{changes}/undo").json()["reverted"] == 1
+    assert member.get(record).json()["name"] == "Spring menu"
+
+
+@pytest.mark.parametrize("kind", ["project", "area"])
+def test_a_container_made_private_hides_its_change_list_from_the_editor(login_as, kind):
+    owner, editor = login_as("member"), login_as("member")
+    path = f"/api/todos/{kind}s"
+    row_id = owner.post(path, json={"name": "Spring menu", "visibility": "team"}).json()["id"]
+    [end] = of(call(editor, None, f"todos_update_{kind}", {"id": row_id, "name": "Summer menu"}), "tool_end")
+    assert end["status"] == "done" and end["change_list"] is True
+    record = f"{path}/{row_id}"
+    assert owner.patch(record, json={"visibility": "private"}).status_code == 200
+    changes = f"/api/agent/change-lists/{end['tool_run_id']}"
+    hidden = editor.get(changes).json()
+    assert hidden["rows"] == [] and hidden["hidden"] == 1
+    undone = editor.post(f"{changes}/undo").json()
+    assert undone["reverted"] == 0 and undone["skipped"] == []
+    assert owner.get(record).json()["name"] == "Summer menu"
+
+
+def test_project_move_undo_skips_a_project_whose_new_area_was_deleted(login_as):
+    member = login_as("member")
+    old = todos.create_area(member.principal, "Kitchen")["id"]
+    new = todos.create_area(member.principal, "Garden")["id"]
+    project = todos.create_project(member.principal, "Spring menu", area_id=old)["id"]
+    [end] = of(call(member, None, "todos_update_project", {"id": project, "area_id": new}), "tool_end")
+    assert end["status"] == "done"
+    assert todos.get_container(member.principal, "project", project)["area_id"] == new
+    before_delete = log_count()
+    todos.delete_container(member.principal, "area", new)
+    assert log_count() == before_delete  # Detaching the project did not write another change.
+    undone = member.post(f"/api/agent/change-lists/{end['tool_run_id']}/undo").json()
+    assert undone["reverted"] == 0
+    assert [s["reason"] for s in undone["skipped"]] == [entities.REVERT_CHANGED]
+    assert todos.get_container(member.principal, "project", project)["area_id"] is None

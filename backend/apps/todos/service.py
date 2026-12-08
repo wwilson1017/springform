@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from backend.core.auth.deps import User
 
 ENTITY = "todos.item"
+ENTITY_OF = {"item": ENTITY, "project": "todos.project", "area": "todos.area"}
 TABLES = {"item": "todos_items", "project": "todos_projects", "area": "todos_areas"}
 KIND_OF = {table: kind for kind, table in TABLES.items()}
 NOUNS = {"item": "todo", "project": "project", "area": "area"}
@@ -294,6 +295,8 @@ def _stamp_in(conn: db.Conn, kind: str, row_id: int, *states: dict) -> int:
 def _check_link_in(conn: db.Conn, user: User, row: dict) -> None:
     if (row["entity_type"] is None) != (row["entity_id"] is None):
         raise Invalid("entity_type and entity_id are set together")
+    if row["entity_type"] in (ENTITY_OF["project"], ENTITY_OF["area"]):
+        raise Invalid("entity: put a todo in a project or area with project_id or area_id")
     if row["entity_type"] is not None:
         try:
             entities.authorize(user, conn, row["entity_type"], row["entity_id"], "read")
@@ -535,6 +538,16 @@ def revert_in(conn: db.Conn, user: User, item_id: int, old: dict, new: dict) -> 
         raise NotFound()
 
 
+def revert_container_in(conn: db.Conn, user: User, row_id: int, old: dict, new: dict, *, kind: str) -> None:
+    """Restore the logged values unless a later edit (such as deleting the parent area) changed them."""
+    row = _raw_in(conn, kind, row_id)
+    if row is None:
+        raise NotFound()
+    if any(row[k] != v for k, v in new.items() if k in row):
+        raise Conflict(entities.REVERT_CHANGED)
+    update_container_in(conn, user, kind, row_id, old)
+
+
 def delete_item_in(conn: db.Conn, user: User, item_id: int) -> None:
     """Delete a todo for good (archiving is status 'dropped'): the owner's or an admin's call.
     Core's delete subscribers take its timeline and files; hooks.py writes the tombstone."""
@@ -720,11 +733,17 @@ def rename_context(user: User, old: str, new: str, *, merge: bool = False) -> di
 # ── Projects and areas ────────────────────────────────────────────────────────
 
 
-def _container_in(conn: db.Conn, user: User, kind: str, row_id: int) -> dict:
-    """The raw row of a project or area the user can see, else NotFound."""
+def _container_in(conn: db.Conn, user: User, kind: str, row_id: int, action: entities.Action = "read") -> dict:
+    """The raw row of a project or area the user can see, else NotFound. The returned row is
+    re-checked: outside a transaction it is a separate read from authorize's."""
+    missing = NotFound(f"{NOUNS[kind].capitalize()} not found")
+    try:
+        entities.authorize(user, conn, ENTITY_OF[kind], row_id, action)
+    except NotFound:
+        raise missing from None
     row = _raw_in(conn, kind, row_id)
     if row is None or not _readable(user, row):
-        raise NotFound(f"{NOUNS[kind].capitalize()} not found")
+        raise missing
     return row
 
 
@@ -812,9 +831,10 @@ def list_areas(user: User, status: str | None = None) -> list[dict]:
 
 
 def update_container_in(conn: db.Conn, user: User, kind: str, row_id: int, fields: dict) -> dict:
-    """Change a project or an area. Archive with status 'dropped'; what sits in it stays put."""
+    """Change a project or an area. Archive with status 'dropped'; what sits in it stays put. The
+    edit goes to the change log (Whisk's was -> will be and Undo); projects and areas keep no timeline."""
     check_fields(fields, PROJECT_FIELDS if kind == "project" else AREA_FIELDS)
-    before = _container_in(conn, user, kind, row_id)
+    before = _container_in(conn, user, kind, row_id, "write")
     after = dict(before)
     if "name" in fields:
         after["name"] = required_text(fields["name"], "name", "name cannot be empty")
@@ -833,6 +853,7 @@ def update_container_in(conn: db.Conn, user: User, kind: str, row_id: int, field
     after["updated_at"] = clock.now_iso()
     _save_in(conn, kind, after)
     _stamp_in(conn, kind, row_id, before, after)
+    timeline.record_changes_in(conn, ENTITY_OF[kind], row_id, before, after, user.id)
     return _fetch_in(conn, user, kind, row_id)
 
 
@@ -843,7 +864,7 @@ def update_container(user: User, kind: str, row_id: int, fields: dict) -> dict:
 def delete_container_in(conn: db.Conn, user: User, kind: str, row_id: int) -> None:
     """Delete a project or an area for good (archiving is status 'dropped'): the owner's or an
     admin's call. What sat in it stays, loose."""
-    row = _container_in(conn, user, kind, row_id)
+    row = _container_in(conn, user, kind, row_id, "write")
     _check_deleter(user, row, NOUNS[kind])
     now = clock.now_iso()
     for table, field in _CHILDREN[kind]:
@@ -851,7 +872,7 @@ def delete_container_in(conn: db.Conn, user: User, kind: str, row_id: int) -> No
             conn.execute(f"UPDATE {table} SET {field} = NULL, updated_at = ? WHERE id = ?", (now, child["id"]))
             _stamp_in(conn, KIND_OF[table], child["id"], dict(child))
     _stamp_in(conn, kind, row_id, row)
-    conn.execute(f"DELETE FROM {TABLES[kind]} WHERE id = ?", (row_id,))
+    entities.delete_record_in(conn, ENTITY_OF[kind], row_id)
 
 
 def delete_container(user: User, kind: str, row_id: int) -> None:
@@ -1096,8 +1117,7 @@ def transfer_in(conn: db.Conn, admin: User, from_user_id: int | None, to_user_id
                 after["assignee_user_id"] = to_user_id
             _save_in(conn, kind, after)
             _stamp_in(conn, kind, before["id"], before, after)
-            if kind == "item":
-                timeline.record_changes_in(conn, ENTITY, before["id"], before, after, admin.id)
+            timeline.record_changes_in(conn, ENTITY_OF[kind], before["id"], before, after, admin.id)
         moved[PLURAL[kind]] = len(rows)
     return moved
 

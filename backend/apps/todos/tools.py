@@ -162,11 +162,7 @@ def _hides(fields: dict) -> bool:
 
 
 def _container_tools(kind: str, noun: str, plural: str, model_in, model_patch, filters: dict, describe: str):
-    # simplification: no change list (was -> will be, Undo): update_container_in logs no change rows, as
-    # projects and areas are not registered entities; upgrade: register them, with change logging.
-    """List, create and update for projects or areas. Neither is a registered entity, so the writes
-    have no `targets`: the service's `_container_in` refuses a row the user cannot read, as the REST
-    routes rely on. A create is always the caller's own row."""
+    """List, create and update projects or areas. Each update targets one existing record."""
     create_in = service.create_project_in if kind == "project" else service.create_area_in
     listing = service.list_projects if kind == "project" else service.list_areas
 
@@ -207,13 +203,14 @@ def _container_tools(kind: str, noun: str, plural: str, model_in, model_patch, f
                 "sits in it stays. Making a team one private, or giving it to someone else, takes it out of other "
                 "people's view."
             ),
-            input_schema=_records(_schema(model_patch, **the_id), id=f"todos.{kind}"),
+            input_schema=_records(_schema(model_patch, **the_id), id=service.ENTITY_OF[kind]),
             writes=True,
             confirm_tier=ROUTINE,
             hides_when=_hides,
             handler_in=update,
-            targets=lambda args: [],
-            summary=f"Change this {noun}.",
+            targets=lambda args: [(service.ENTITY_OF[kind], int(args["id"]))],
+            change_list=True,
+            summary="Change {record}.",
         ),
     ]
 
@@ -260,7 +257,7 @@ def _namer(kind: str):
     return names
 
 
-# Projects and areas are not registered entities; their privacy is the service's (owner or team).
+# Replay and pending-card names use these readers and namers with the live manifest roles.
 history.READERS.update({"todos.project": _reader("project"), "todos.area": _reader("area")})
 NAMERS.update({"todos.project": ("project", _namer("project")), "todos.area": ("area of focus", _namer("area"))})
 
