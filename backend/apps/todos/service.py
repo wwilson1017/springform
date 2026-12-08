@@ -734,12 +734,17 @@ def rename_context(user: User, old: str, new: str, *, merge: bool = False) -> di
 
 
 def _container_in(conn: db.Conn, user: User, kind: str, row_id: int, action: entities.Action = "read") -> dict:
-    """The raw row of a project or area the user can see, else NotFound."""
+    """The raw row of a project or area the user can see, else NotFound. The returned row is
+    re-checked: outside a transaction it is a separate read from authorize's."""
+    missing = NotFound(f"{NOUNS[kind].capitalize()} not found")
     try:
         entities.authorize(user, conn, ENTITY_OF[kind], row_id, action)
     except NotFound:
-        raise NotFound(f"{NOUNS[kind].capitalize()} not found") from None
-    return db.must(_raw_in(conn, kind, row_id))
+        raise missing from None
+    row = _raw_in(conn, kind, row_id)
+    if row is None or not _readable(user, row):
+        raise missing
+    return row
 
 
 def _check_name_in(conn: db.Conn, kind: str, row: dict) -> None:
