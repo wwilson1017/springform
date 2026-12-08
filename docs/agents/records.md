@@ -1,9 +1,11 @@
 # Record services
 
-**What this covers:** the §4 record services every entity gets: timeline (and `record_changes_in`), files (publication, sweep, crash cases, safe serving), custom fields, saved views, the reports registry, notifications, reminders, the change log, and the frontend `records/` components.
+**What this covers:** the §4 record services: timeline (and `record_changes_in`), files (publication, sweep, crash cases, safe serving), custom fields, saved views, the reports registry, notifications, reminders, the change log, and the frontend `records/` components.
 **Who reads it:** W2 (record-service backends), W3 (change log), W11 (record-services frontend), any app that shows a record page.
 
 Every service checks `entities.authorize` before touching a record (`authorization.md`). Every service and published function comes as `fn` / `fn_in(conn, …)` (`database-and-transactions.md`), with these exceptions: `timeline.api.list_for` has no `_in` form, `record_changes_in` and `add_system_in` have only the `_in` form, and a report's `run` needs none because it opens no transaction. Most services live in `backend/core/<service>/{service.py, api.py, router.py}`. Two do not: the change-log writer is the single module `backend/core/changelog.py`, with its route in `backend/core/platform/`, and reports are `backend/core/reports/{registry.py, service.py, router.py}` with no `api.py` (apps import `Report` from `backend.core.reports.registry`).
+
+The timeline, files, custom fields and record reminders use `entities.authorize_serviced` or `get_serviced`. They refuse a type registered with `Entity(record_services=False)` with 404 (`authorization.md` §1). The type keeps the change log (§8), change lists and Undo, titles, links and notifications. Saved views and reports work as usual. An app that opts a type out omits the record panels from its pages; `add_system_in` writes nothing for that type.
 
 ## 1. Timeline
 
@@ -36,6 +38,8 @@ A change is a key present in both `before` and `after` whose value differs (`id`
 3. one `core_outbox` row per `after_record_changed` subscriber, with the payload `{entity_type, entity_id, changes: [{field, old, new}], user_id}`;
 
 and runs the sync `on_record_changed` subscribers (through `on_record_changed_in`) with the same fields. The CRM sets `touch_dirty` from that sync hook (`authorization.md` §3). The scoring and touch-count imports at CakeCRM `chatter_service.py:25` become CRM subscribers.
+
+For a type with `record_services=False`, the function skips step 1 and returns `None`. Steps 2 and 3 and the sync hook run as usual.
 
 ### Rules
 

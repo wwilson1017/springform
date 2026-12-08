@@ -1,6 +1,8 @@
 """Custom fields: admin-managed definitions, typed values behind entities.authorize, the
 timeline/change-log trail, and the delete and merge hooks."""
 
+from dataclasses import replace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -237,11 +239,16 @@ def test_merge_keeps_the_targets_non_empty_values_else_the_sources(login_as):
     assert fields.values_for(member.principal, W, bystander) == {"d": "untouched"}
 
 
-def test_entity_types_lists_the_registry_for_the_definition_picker(login_as):
-    types = login_as("member").get("/api/core/fields/entity-types").json()
+def test_entity_types_lists_the_registry_for_the_definition_picker(login_as, monkeypatch):
+    client = login_as("member")
+    opted_out = "todos.item"
+    monkeypatch.setitem(entities._ENTITIES, opted_out, replace(entities.get(opted_out), record_services=False))
+    types = client.get("/api/core/fields/entity-types").json()
     assert {"type": W, "label": "Widget", "label_plural": "Widgets"} in types
     assert {"type": "core.person", "label": "Person", "label_plural": "People"} in types
-    assert [t["type"] for t in types] == [e.type for e in entities.all_entities()]
+    listed = [t["type"] for t in types]
+    assert opted_out not in listed
+    assert listed == [e.type for e in entities.all_entities() if e.record_services]
 
 
 P = "core.person"

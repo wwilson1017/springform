@@ -277,7 +277,7 @@ def mount_app(fastapi_app: FastAPI, app: App) -> list[ToolSpec]:
         if entity.app != m.slug:
             raise AppContractError(f"App '{m.slug}' registers entity {entity.type!r} outside its namespace")
         entities.register(_role_scoped(entity, roles))
-    own_types = {e.type for e in entities.all_entities() if e.app in ("core", m.slug)}
+    own_types = {e.type for e in entities.all_entities() if e.app in ("core", m.slug) and e.record_services}
     if problems := fields_service.spec_problems(m.slug, _fields(app), own_types):
         raise AppContractError(f"App '{m.slug}' fields.py: {'; '.join(problems)}")
     for hook, fns in getattr(mods.get("hooks"), "HOOKS", {}).items():

@@ -10,13 +10,18 @@
 ```python
 @dataclass(frozen=True)
 class Entity:
-    type: str; table: str; label: str; label_plural: str
+    type: str
+    table: str
+    label: str
+    label_plural: str
     url_fn: Callable[[int], str]
     title_fn: Callable[[Conn, list[int]], dict[int, str]]
-    can_read: Callable[[User, Conn, int], bool]     # default: any active member
-    can_write: Callable[[User, Conn, int], bool]    # default: any active member
-    searchable: tuple[str, ...] = (); archived_column: str | None = None
+    can_read: Callable[[User, Conn, int], bool]  # default: any active member
+    can_write: Callable[[User, Conn, int], bool]  # default: any active member
+    searchable: tuple[str, ...] = ()
+    archived_column: str | None = None
     revert_in: Callable[[Conn, User, int, dict, dict], None] | None = None
+    record_services: bool = True
 ```
 
 | Field | Meaning |
@@ -30,7 +35,8 @@ class Entity:
 | `can_write(user, conn, id)` | Default: any active member. |
 | `searchable` | Searchable columns. |
 | `archived_column` | Column holding the archive marker, if any. |
-| `revert_in(conn, user, id, old, new)` | The Undo of a Whisk change list (`agent.md` §6): put back the fields in `old`, `{field: value}` exactly as this entity's own `record_changes_in` calls logged them, through the app's service (so the timeline records the revert). Raise `Conflict(entities.REVERT_CHANGED)` when the record no longer holds `new`, the values the list applied (an edit the change log did not see, such as a Todos context rename), and another `AppError` when the record cannot take `old`. Core authorizes the record for write first. `None`: its change lists cannot be undone. |
+| `revert_in(conn, user, id, old, new)` | The Undo of a Whisk change list (`agent.md` §6): put back the fields in `old`, `{field: value}` exactly as this entity's own `record_changes_in` calls logged them, through the app's service (so the change log, and the timeline when the type has one, record the revert). Raise `Conflict(entities.REVERT_CHANGED)` when the record no longer holds `new`, the values the list applied (an edit the change log did not see, such as a Todos context rename), and another `AppError` when the record cannot take `old`. Core authorizes the record for write first. `None`: its change lists cannot be undone. |
+| `record_services` | Defaults to `True`. With `False`, notes and @mentions, files, custom-field definitions and values, and record reminders refuse the type with 404. Whisk's `core_add_note` and `core_set_reminder` refuse it, Settings → Custom fields omits it, and `record_changes_in` and `add_system_in` skip its timeline entry. The type keeps the change log, Whisk change lists and Undo, titles, links and notifications. Set it when the type is first registered: changing it leaves stored notes, files, field definitions and reminders in place, but the record services stop serving them. |
 
 Apps register entities in `entities.py` as `ENTITIES = [Entity(...)]`. Core registers `core.person` and `core.organization`.
 
@@ -55,6 +61,8 @@ Entity type strings are `<slug>.<name>`; core's use `core.`. The format is enfor
 | `get(type)` | The registered `Entity`, or an error for an unknown type. Replaces CakeCRM's `VALID_ENTITY_TYPES` checks. |
 | `assert_exists(conn, type, id)` | Raises when the record does not exist. |
 | **`authorize(user, conn, type, id, "read" \| "write")`** | `read`: **404** when the record is missing **or** not readable, so existence never leaks. `write`: **404** when missing or not readable, **403** when readable but not writable. Called by every core service and router **before touching a record**. |
+| `get_serviced(type)` | Looks up a type for notes, files, custom fields or reminders. Raises 404 if the type opted out. |
+| `authorize_serviced(user, conn, type, id, action)` | Checks the type with `get_serviced` before passing the record to `authorize`. The opt-out response depends only on the type. Other services use `get` and `authorize` directly. |
 | `url_for(entity_type, entity_id) -> str` | The record's URL via `url_fn`. |
 | `titles_for(user, conn, type, ids)` | Titles via `title_fn`, **dropping titles the user may not read**. |
 | `delete_record_in(conn, type, id)` | Deletes the record and runs the `on_entity_deleted` subscribers (through `on_entity_deleted_in`) **in the same transaction**. |

@@ -1,9 +1,10 @@
-"""Timelines: notes and field changes on any registered entity.
+"""Timelines: notes and field changes on entities that accept record services.
 
-Every read and write goes through `entities.authorize` (a note needs write access to its
+Listing entries and adding notes go through `entities.authorize_serviced` (a note needs write access to its
 record). `record_changes_in` is how a service reports an edit it already authorized: one
 `field_change` timeline row, one change-log row per changed field, the sync on_record_changed
 subscribers, and the durable after_record_changed outbox rows, all in the caller's transaction.
+For an opted-out type, only the timeline row is omitted, and `add_system_in` writes nothing.
 
 Mentions: a note body names users as `@[Name](user:ID)`. `add_note_in` stores a
 core_timeline_mentions row for each mentioned active human user who can read the record, and
@@ -67,14 +68,17 @@ def _insert_in(
     return _entry(conn.execute(f"{_SELECT} WHERE t.id = ?", (cur.lastrowid,)).fetchone())
 
 
-def add_system_in(conn: db.Conn, entity_type: str, entity_id: int, body: str) -> dict:
+def add_system_in(conn: db.Conn, entity_type: str, entity_id: int, body: str) -> dict | None:
     """A `system` row reporting something core did to the record (a merge), authored by the system
-    principal. No authorize: the caller already authorized the action it reports."""
+    principal. No authorize: the caller already authorized the action it reports. Writes nothing and
+    returns None for an opted-out type."""
+    if not entities.get(entity_type).record_services:
+        return None
     return _insert_in(conn, entity_type, entity_id, "system", body, None, SYSTEM_USER_ID)
 
 
 def add_note_in(conn: db.Conn, user: User, entity_type: str, entity_id: int, body: str, kind: str = "note") -> dict:
-    entities.authorize(user, conn, entity_type, entity_id, "write")
+    entities.authorize_serviced(user, conn, entity_type, entity_id, "write")
     if kind not in NOTE_KINDS:
         raise Invalid(f"kind must be one of {', '.join(NOTE_KINDS)}")
     text = (body or "").strip()
@@ -145,7 +149,7 @@ def list_for(
 ) -> list[dict]:
     """Newest first. Pages back with `before` (the last entry id seen); `limit` 50 by default, at most 200."""
     conn = db.get_conn()
-    entities.authorize(user, conn, entity_type, entity_id, "read")
+    entities.authorize_serviced(user, conn, entity_type, entity_id, "read")
     rows = conn.execute(
         f"""{_SELECT} WHERE t.entity_type = ? AND t.entity_id = ? AND t.archived_at IS NULL AND t.id < ?
             ORDER BY t.id DESC LIMIT ?""",
@@ -159,7 +163,8 @@ def record_changes_in(
 ) -> dict | None:
     """Report an authorized edit. `before`/`after` are the record's fields; keys present in both
     whose values differ are changes (id/created_at/updated_at are not). Returns the timeline
-    entry, or None when nothing changed."""
+    entry, or None when nothing changed or the type opted out of record services. Opted-out
+    types still get their change-log rows and hooks."""
     changes = [
         {"field": k, "old": before[k], "new": v}
         for k, v in after.items()
@@ -167,7 +172,9 @@ def record_changes_in(
     ]
     if not changes:
         return None
-    entry = _insert_in(conn, entity_type, entity_id, "field_change", "", changes, user_id)
+    entry = None
+    if entities.get(entity_type).record_services:
+        entry = _insert_in(conn, entity_type, entity_id, "field_change", "", changes, user_id)
     for c in changes:
         changelog.record_in(conn, entity_type, entity_id, c["field"], c["old"], c["new"], user_id)
     entities.on_record_changed_in(conn, entity_type, entity_id, changes, user_id)

@@ -1541,7 +1541,7 @@ export interface paths {
         };
         /**
          * List Field Entity Types
-         * @description Every registered entity type, for the admin's field-definition picker.
+         * @description Every registered entity type that takes custom fields, for the admin's field-definition picker.
          */
         get: operations["core_list_field_entity_types"];
         put?: never;
