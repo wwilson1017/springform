@@ -136,7 +136,7 @@ def create_in(
     if (entity_type is None) != (entity_id is None):
         raise Invalid("entity_type and entity_id go together")
     if entity_type is not None and entity_id is not None:
-        entities.authorize(user, conn, entity_type, entity_id, "read")
+        entities.authorize_serviced(user, conn, entity_type, entity_id, "read")
     zone = _zone(user)
     due = _instant(due_at, zone, "due_at")
     now = clock.now_iso()
@@ -199,7 +199,7 @@ def list_mine(user: User, **filters) -> list[dict]:
 def list_for_record_in(conn: db.Conn, user: User, entity_type: str, entity_id: int) -> list[dict]:
     """Every member's reminders on a record the caller can read (`mine` marks the caller's):
     open and snoozed first, then by due time; at most pagination.MAX_LIMIT."""
-    entities.authorize(user, conn, entity_type, entity_id, "read")
+    entities.authorize_serviced(user, conn, entity_type, entity_id, "read")
     rows = conn.execute(
         f"""{_SELECT} WHERE r.entity_type = ? AND r.entity_id = ?
             ORDER BY r.status IN ('open', 'snoozed') DESC, r.due_at, r.id LIMIT ?""",

@@ -1,4 +1,4 @@
-"""Whisk's note tool: a note on any registered record's timeline, written as the acting user (the
+"""Whisk's note tool: a note on a record's timeline, written as the acting user (the
 chat's or the MCP link's), who needs write access to the record. The write is routine (no Approve
 card: small, the user's own, and reversible) and runs through `handler_in` in one transaction.
 `human`, `url` and `record` are shared with the contacts and reminders tools."""
@@ -27,8 +27,9 @@ def url(entity_type: str, entity_id: int) -> str:
 
 
 def record(args: dict) -> list[tuple[str, int]]:
-    """[(entity_type, entity_id)]; an unknown type is refused with the registered ones listed."""
-    entity_type, known = args.get("entity_type"), sorted(e.type for e in entities.all_entities())
+    """Return the target record. For unknown or opted-out types, list the types that accept record services."""
+    entity_type = args.get("entity_type")
+    known = sorted(e.type for e in entities.all_entities() if e.record_services)
     if entity_type not in known:
         raise Invalid(f"entity_type must be one of: {', '.join(known)}")
     return [(entity_type, int(args["entity_id"]))]
